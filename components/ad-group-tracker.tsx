@@ -192,14 +192,6 @@ export default function AdGroupTracker() {
           </select>
         </label>
       </div>
-      <section className="tracker-inactive" aria-labelledby="inactive-campaigns-heading">
-        <h2 id="inactive-campaigns-heading">Inactive campaigns</h2>
-        <p className="muted">Paused and removed campaigns are shown separately from the active tracker.</p>
-        <div className="tracker-table-wrap"><table className="tracker-table"><thead><tr><th>Store</th><th>Ads Account</th><th>Campaign</th><th>Status</th></tr></thead><tbody>
-          {inactiveRows.map((r) => <tr key={`inactive:${r.customerId}:${r.campaignId}`}><td>{r.store}</td><td>{r.account}<small>{r.email}</small><small>{r.customerId}</small></td><td>{r.campaign}<small>Campaign {r.campaignId}</small></td><td>{r.campaignStatus === "REMOVED" ? "Removed" : "Paused"}</td></tr>)}
-          {!inactiveRows.length && <tr><td colSpan={4}>No inactive campaigns match these filters.</td></tr>}
-        </tbody></table></div>
-      </section>
       <div className="tracker-status">
         <div>
           <strong>
@@ -376,6 +368,14 @@ export default function AdGroupTracker() {
           </tbody>
         </table>
       </div>
+      <section className="tracker-inactive" aria-labelledby="inactive-campaigns-heading">
+        <h2 id="inactive-campaigns-heading">Inactive campaigns</h2>
+        <p className="muted">Paused and removed campaigns are shown separately from the active tracker.</p>
+        <div className="tracker-table-wrap"><table className="tracker-table"><thead><tr><th>Store</th><th>Ads Account</th><th>Campaign</th><th>Status</th></tr></thead><tbody>
+          {inactiveRows.map((r) => <tr key={`inactive:${r.customerId}:${r.campaignId}`}><td>{r.store}</td><td>{r.account}<small>{r.email}</small><small>{r.customerId}</small></td><td>{r.campaign}<small>Campaign {r.campaignId}</small></td><td>{r.campaignStatus === "REMOVED" ? "Removed" : "Paused"}</td></tr>)}
+          {!inactiveRows.length && <tr><td colSpan={4}>No inactive campaigns match these filters.</td></tr>}
+        </tbody></table></div>
+      </section>
       <details className="tracker-sync">
         <summary>Last successful sync by account</summary>
         {data.accounts.length === 0 && <p>No eligible connected accounts.</p>}
