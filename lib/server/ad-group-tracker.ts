@@ -34,13 +34,14 @@ export async function saveTrackerSnapshot(
   const inventory = campaigns.map((r) => ({
     id: String(r.campaign.id),
     name: String(r.campaign.name),
+    status: String(r.campaign.status || "UNKNOWN"),
   }));
   // Replace inventory, then monotonically merge verified events. A replay or
   // overlapping lookback cannot move a date backwards; success is saved last.
   await sql`WITH inventory AS (
-    INSERT INTO ad_group_tracker_campaigns(customer_id,campaign_id,campaign_name,present)
-    SELECT ${cid}, c->>'id', c->>'name', TRUE FROM jsonb_array_elements(${sql.json(inventory)}) c
-    ON CONFLICT(customer_id,campaign_id) DO UPDATE SET campaign_name=EXCLUDED.campaign_name,present=TRUE
+    INSERT INTO ad_group_tracker_campaigns(customer_id,campaign_id,campaign_name,campaign_status,present)
+    SELECT ${cid}, c->>'id', c->>'name', COALESCE(c->>'status','UNKNOWN'), TRUE FROM jsonb_array_elements(${sql.json(inventory)}) c
+    ON CONFLICT(customer_id,campaign_id) DO UPDATE SET campaign_name=EXCLUDED.campaign_name,campaign_status=EXCLUDED.campaign_status,present=TRUE
     RETURNING campaign_id
   ), absent AS (
     UPDATE ad_group_tracker_campaigns SET present=FALSE WHERE customer_id=${cid}
@@ -109,7 +110,7 @@ export async function refreshAdGroupTracker(
           store.cid,
           store.manager_cid,
           auth,
-          "SELECT campaign.id, campaign.name FROM campaign WHERE campaign.status IN ('ENABLED', 'PAUSED', 'REMOVED')",
+          "SELECT campaign.id, campaign.name, campaign.status FROM campaign WHERE campaign.status IN ('ENABLED', 'PAUSED', 'REMOVED')",
         );
         // Persist campaign identities even if history is unavailable. No date is inferred.
         await saveTrackerSnapshot(sql, store.cid, campaigns, []);
@@ -180,6 +181,7 @@ export async function savedAdGroupTracker(): Promise<AdGroupTrackerData> {
               email: a.email,
               campaignId: c.campaign_id,
               campaign: c.campaign_name,
+              campaignStatus: c.campaign_status || "UNKNOWN",
               createdAt: iso(c.created_at),
               reportedAddedDate: c.reported_date || null,
               reportedSourceUrl: c.reported_source_url || null,

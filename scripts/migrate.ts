@@ -37,6 +37,7 @@ try {
       "015_tracker_status_backfill",
       "016_tracker_redis_cache",
       "017_app_read_cache",
+      "018_tracker_campaign_status",
     ]) {
       const existing =
         await tx`SELECT name FROM schema_migrations WHERE name=${name}`;

@@ -77,6 +77,7 @@ export type AdGroupTrackerRow = {
   email?: string;
   campaignId: string;
   campaign: string;
+  campaignStatus?: "ENABLED" | "PAUSED" | "REMOVED" | "UNKNOWN";
   createdAt: string | null;
   reportedAddedDate?: string | null;
   reportedSourceUrl?: string | null;
