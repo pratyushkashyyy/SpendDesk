@@ -451,3 +451,22 @@ body{font-size:16px}
 @media(max-width:600px){.shopify-order-dialog[data-slot="dialog-content"]{padding:20px;gap:12px}.shopify-chart-metric strong{font-size:38px}.shopify-chart-metric>span{font-size:25px}.order-chart-controls{gap:9px}.order-chart-controls .shopify-date-trigger{min-width:175px}.shopify-chart-legend{justify-content:flex-start;gap:9px;font-size:10px}}
 .shopify-order-dialog[data-slot="dialog-content"],.budget-history-dialog[data-slot="dialog-content"]{transition-property:opacity,transform}
 .budget-history-actions{display:flex;justify-content:flex-end}.budget-history-actions button{padding:6px 9px;border:1px solid #e4e4ec;border-radius:6px;background:#fafafd;color:#766991;font-size:11px}
+
+.tracker-panel { display: grid; gap: 18px; min-width: 0; }
+.tracker-filters { display: flex; flex-wrap: wrap; gap: 16px; }
+.tracker-filters label { display: grid; gap: 6px; font-size: 13px; flex: 1 1 180px; }
+.tracker-filters input, .tracker-filters select { padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); min-width: 0; width: 100%; }
+.tracker-sync { font-size: 13px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.tracker-sync summary { cursor: pointer; font-weight: 600; }
+.tracker-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+.tracker-table { width: 100%; min-width: 850px; border-collapse: collapse; font-size: 13px; }
+.tracker-table th, .tracker-table td { text-align: left; padding: 14px; border-bottom: 1px solid var(--border); }
+.tracker-table small { display: block; opacity: .65; margin-top: 5px; }
+.tracker-sort-button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-weight: inherit; text-align: left; cursor: pointer; }
+.tracker-sort-button:focus-visible { outline: 2px solid #7060e8; outline-offset: 4px; border-radius: 3px; }
+.tracker-unverified { color: #a45b00; }
+
+.tracker-status { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 14px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; }
+.tracker-status p { margin-top: 6px; }
+.tracker-sync-button { background: #7060e8; color: white; padding: 10px 16px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+.tracker-sync-button:disabled { opacity: .6; cursor: default; }

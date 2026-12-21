@@ -1,4 +1,5 @@
 import { savedReports } from "./report-cache";
+import { readData } from "./read-cache";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { db, getSetting } from "./db";
@@ -64,8 +65,12 @@ export function createMcpServer(
     },
     async () =>
       result({
-        stores:
-          await db()`SELECT id,name,domain,cid,(shop_cipher IS NOT NULL) AS shop_connected FROM stores ORDER BY name`,
+        stores: await readData(
+          "mcp-stores",
+          [],
+          () =>
+            db()`SELECT id,name,domain,cid,(shop_cipher IS NOT NULL) AS shop_connected FROM stores ORDER BY name`,
+        ),
       }),
   );
   server.registerTool(
@@ -83,8 +88,12 @@ export function createMcpServer(
     },
     async ({ from, to, store_id }) => {
       validateRange(from, to);
-      const stores =
-        await db()`SELECT id,name,domain FROM stores WHERE (${store_id || null}::uuid IS NULL OR id=${store_id || null}::uuid) ORDER BY name`;
+      const stores = await readData(
+        "mcp-report-stores",
+        [store_id || null],
+        () =>
+          db()`SELECT id,name,domain FROM stores WHERE (${store_id || null}::uuid IS NULL OR id=${store_id || null}::uuid) ORDER BY name`,
+      );
       const reports = (await savedReports(from, to)).filter(
         (r) => !store_id || r.store_id === store_id,
       );
@@ -139,8 +148,12 @@ export function createMcpServer(
           message:
             "These dates have no complete saved campaign/product report. Run sync for these dates to save it.",
         });
-      const links =
-        await db()`SELECT product_id AS "productId",campaign_id AS "campaignId" FROM product_campaign_links WHERE store_id=${store_id}`;
+      const links = await readData(
+        "mcp-links",
+        [store_id],
+        () =>
+          db()`SELECT product_id AS "productId",campaign_id AS "campaignId" FROM product_campaign_links WHERE store_id=${store_id}`,
+      );
       const collections = { ...p, links };
       const lists = Object.fromEntries(
         ["products", "campaigns", "performance", "campaignDaily", "links"].map(
@@ -192,19 +205,25 @@ export function createMcpServer(
       result({
         sync: JSON.parse((await getSetting("sync_status")) || "null"),
         refresh: await getRefreshStatus(),
-        comparisonHistory:
-          await db()`SELECT s.name,r.source,count(*)::int AS snapshots,
+        comparisonHistory: await readData(
+          "mcp-comparison-history",
+          [Math.floor(Date.now() / 60000)],
+          () => db()`SELECT s.name,r.source,count(*)::int AS snapshots,
           min(r.observed_at) AS first_observed_at,max(r.observed_at) AS last_observed_at
           FROM report_observations r JOIN stores s ON s.id=r.store_id
           WHERE r.observed_at >= now() - INTERVAL '50 hours'
           GROUP BY s.id,s.name,r.source ORDER BY s.name,r.source`,
-        budgetHistory:
-          await db()`SELECT s.name,b.history_checked_at AS checked_at,b.history_error AS error,
+        ),
+        budgetHistory: await readData(
+          "mcp-budget-history",
+          [],
+          () => db()`SELECT s.name,b.history_checked_at AS checked_at,b.history_error AS error,
           b.campaign_activity->>'at' AS campaign_activity_at,
           b.campaign_activity->>'complete' AS campaign_activity_complete,
           (SELECT count(*)::int FROM google_budget_events e WHERE e.store_id=b.store_id) AS google_changes,
           (SELECT count(*)::int FROM budget_observed_changes c WHERE c.store_id=b.store_id) AS saved_changes
           FROM budget_states b JOIN stores s ON s.id=b.store_id ORDER BY s.name`,
+        ),
         rules: instructions,
       }),
   );

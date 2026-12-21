@@ -1,3 +1,17 @@
+export type GoogleAdsAccount = {
+  cid: string;
+  name: string;
+  managerCid: string;
+};
+export type GoogleAdsAccountDiscovery = {
+  accounts: GoogleAdsAccount[];
+  errors: string[];
+  fetchedAt: string;
+};
+export type GoogleAdsAccountOption = GoogleAdsAccount & {
+  mappedStoreId?: string;
+  mappedStoreName?: string;
+};
 export type GoogleQuotaStatus = {
   used: number;
   limit: number;
@@ -208,6 +222,14 @@ export type Store = {
   adsError: string | null;
   shopError: string | null;
 };
+export type SyncIssue = {
+  storeId: string;
+  storeName: string;
+  source: "ads" | "shop" | "campaigns" | "catalog";
+  message: string;
+  from: string;
+  to: string;
+};
 export type DashboardData = {
   googleQuota?: GoogleQuotaStatus | null;
   stores: Store[];
@@ -235,6 +257,7 @@ export type DashboardData = {
     detailsDeferred?: number;
     errors: number;
     deferred?: number;
+    issues?: SyncIssue[];
     adsPause?: {
       reason: "background" | "exhausted" | "cooldown";
       message: string;

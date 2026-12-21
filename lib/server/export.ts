@@ -1,5 +1,6 @@
 import { savedReports } from "./report-cache";
 import { db } from "./db";
+import { cachedRead } from "./read-cache";
 import { storeProducts } from "./store-products";
 import { matchProduct } from "../product-matching";
 const columns = [
@@ -50,16 +51,21 @@ function csv(rows: Row[]) {
 }
 export async function buildExport(from: string, to: string) {
   try {
-    const [stores, connections, reports] = await Promise.all([
-      db()`SELECT * FROM stores ORDER BY group_id,name`,
-      db()`SELECT group_id,email FROM google_connections ORDER BY group_id`,
-      savedReports(from, to),
-    ]);
+    const {
+      value: [stores, connections, reports],
+      cache,
+    } = await cachedRead("export-data", [from, to], () =>
+      Promise.all([
+        db()`SELECT id,name,domain,cid,group_id,manager_cid,(shop_cipher IS NOT NULL) AS shop_connected FROM stores ORDER BY group_id,name`,
+        db()`SELECT group_id,email FROM google_connections ORDER BY group_id`,
+        savedReports(from, to),
+      ]),
+    );
     const byReport = (storeId: string, source: string) =>
       reports.find((r) => r.store_id === storeId && r.source === source);
     const missing = stores.filter(
       (s) =>
-        !byReport(s.id, "ads") || (s.shop_cipher && !byReport(s.id, "shop")),
+        !byReport(s.id, "ads") || (s.shop_connected && !byReport(s.id, "shop")),
     );
     if (missing.length)
       return Response.json(
@@ -231,6 +237,7 @@ export async function buildExport(from: string, to: string) {
         "Content-Type": "text/csv; charset=utf-8",
         "Content-Disposition": `attachment; filename="spenddesk-${from}-${to}.csv"`,
         "Cache-Control": "no-store",
+        "X-SpendDesk-Cache": cache,
       },
     });
   } catch {

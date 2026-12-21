@@ -186,7 +186,8 @@ export async function requestGoogleAds(
   dependencies: Partial<typeof defaults> = {},
 ) {
   const deps = { ...defaults, ...dependencies };
-  const page = !!JSON.parse(String(init.body)).pageToken;
+  const requestBody = JSON.parse(String(init.body || "{}"));
+  const page = !!requestBody.pageToken;
   for (let attempt = 0; attempt < 3; attempt++) {
     let reservation: AdsReservation;
     do {
@@ -248,7 +249,7 @@ export async function requestGoogleAds(
     const failure = googleAdsRequestError(
       response.status,
       payload,
-      JSON.parse(String(init.body)).query || "",
+      requestBody.query || "",
     );
     console.error(
       JSON.stringify({

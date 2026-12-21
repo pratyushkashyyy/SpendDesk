@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import postgres from "postgres";
 import { encrypt } from "../../lib/server/crypto";
 import { dateInZone } from "../../lib/reporting";
@@ -24,6 +25,18 @@ test("local owner setup, persisted mapping, source reports, examples, and mobile
   // Multiple existing identities, including a third account, drive every account picker.
   for (const group of [1, 2, 3])
     await sql`INSERT INTO google_connections(group_id,email,token_cipher) VALUES(${group},${`account${group}@example.test`},${encrypt({ refreshToken: "browser-fixture" })})`;
+  const [connection] =
+    await sql`SELECT token_cipher FROM google_connections WHERE group_id=3`;
+  await sql`INSERT INTO settings(key,value) VALUES('google_ads_accounts:3',${JSON.stringify(
+    {
+      fingerprint: createHash("sha256")
+        .update(connection.token_cipher)
+        .digest("hex"),
+      fetchedAt: new Date().toISOString(),
+      errors: [],
+      accounts: [{ cid: "1234567890", name: "Local QA Ads", managerCid: "" }],
+    },
+  )}) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`;
   await page.reload();
   await page
     .getByRole("button", { name: "Connections", exact: false })
@@ -32,10 +45,12 @@ test("local owner setup, persisted mapping, source reports, examples, and mobile
   await page.getByRole("button", { name: "Add store", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Store name").fill("Local QA Store");
-  await dialog.getByLabel("Google Ads CID").fill("123-456-7890");
   await dialog.getByLabel("Shopify domain").fill("local-qa.myshopify.com");
-  await dialog.getByLabel("Assign Google account").click();
+  await dialog.getByLabel("Google email").click();
   await page.getByRole("option", { name: "account3@example.test" }).click();
+  await expect(dialog.getByLabel("Google Ads account")).toBeEnabled();
+  await dialog.getByLabel("Google Ads account").click();
+  await page.getByRole("option", { name: "Local QA Ads · 1234567890" }).click();
   await dialog.getByRole("button", { name: "Save store" }).click();
   await expect(dialog).not.toBeVisible();
   await expect(page.getByText("Local QA Store", { exact: true })).toBeVisible();
@@ -124,6 +139,42 @@ test("local owner setup, persisted mapping, source reports, examples, and mobile
       await sql`INSERT INTO reports(store_id,source,report_date,payload) VALUES(${store.id},${source},${date},${sql.json(payload)}) ON CONFLICT(store_id,source,report_date) DO UPDATE SET payload=EXCLUDED.payload,error=NULL`;
   }
   const yesterday = dateInZone("Asia/Kolkata", -1);
+  const sourceIssue =
+    "Upstream request failed (402). Check access, permissions and API availability.";
+  await sql`INSERT INTO settings(key,value) VALUES('sync_status',${JSON.stringify(
+    {
+      running: false,
+      startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      synced: 7,
+      errors: 1,
+      issues: [
+        {
+          storeId: store.id,
+          storeName: "Local QA Store",
+          source: "shop",
+          message: sourceIssue,
+          from: yesterday,
+          to: yesterday,
+        },
+      ],
+    },
+  )}) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`;
+  await page.reload();
+  const sourceAlert = page
+    .getByRole("alert")
+    .filter({ hasText: "Some sources need attention" });
+  await expect(sourceAlert).toBeVisible();
+  await expect(sourceAlert).toContainText("Local QA Store · Shopify reports");
+  await expect(sourceAlert).toContainText(sourceIssue);
+  await expect(sourceAlert).toContainText(yesterday);
+  await expect(
+    page.getByText("Last sync finished with source issues", { exact: false }),
+  ).toBeVisible();
+  // The warning is independent of the selected report range.
+  await sql`DELETE FROM settings WHERE key='sync_status'`;
+  await page.reload();
+  await expect(sourceAlert).not.toBeVisible();
   const productId = "gid://shopify/Product/9001";
   await sql`INSERT INTO store_product_snapshots(store_id,start_date,end_date,payload) VALUES(${store.id},${yesterday},${yesterday},${sql.json(
     {

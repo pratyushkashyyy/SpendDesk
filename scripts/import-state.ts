@@ -28,10 +28,7 @@ const file = process.argv[2];
 if (!file) throw new Error("Provide the encrypted state file.");
 try {
   const state = decrypt<State>((await readFile(file, "utf8")).trim());
-  if (
-    state.stores.length > 25 ||
-    !state.settings.some((s) => s.key === "owner_password")
-  )
+  if (!state.settings.some((s) => s.key === "owner_password"))
     throw new Error("Invalid setup transfer.");
   await db().begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(734052)`;
@@ -69,9 +66,6 @@ try {
       ids.set(s.id, id);
       await tx`INSERT INTO stores(id,name,domain,cid,group_id,manager_cid,shop_cipher) VALUES(${id},${s.name},${s.domain},${s.cid},${s.group_id},${s.manager_cid},${s.shop_cipher}) ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,group_id=EXCLUDED.group_id,manager_cid=EXCLUDED.manager_cid,shop_cipher=EXCLUDED.shop_cipher`;
     }
-    const [count] = await tx`SELECT count(*)::int AS count FROM stores`;
-    if (count.count > 25)
-      throw new Error("Store limit exceeded. Import stopped.");
     for (const s of state.settings) {
       if (!["owner_password", "google_config", "sync_status"].includes(s.key))
         throw new Error("Unexpected setup setting.");

@@ -31,6 +31,12 @@ try {
       "009_budget_history",
       "010_campaign_activity",
       "011_quota_pause_status",
+      "012_ad_group_tracker",
+      "013_tracker_quota_status",
+      "014_tracker_sheet_dates",
+      "015_tracker_status_backfill",
+      "016_tracker_redis_cache",
+      "017_app_read_cache",
     ]) {
       const existing =
         await tx`SELECT name FROM schema_migrations WHERE name=${name}`;

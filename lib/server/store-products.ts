@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { readData } from "./read-cache";
 import { fetchCatalog, fetchProductAds } from "./products";
 import { GoogleQuotaPause } from "./google-quota";
 import type { AdsAuth } from "./google";
@@ -6,6 +7,18 @@ import { combineProductSnapshots, productDays } from "../product-report-ranges";
 import type { StoreProductsData } from "../types";
 
 export async function savedStoreProducts(
+  storeId: string,
+  from: string,
+  to: string,
+  sql = db(),
+  includeRaw = false,
+) {
+  const load = () => loadSavedStoreProducts(storeId, from, to, sql, includeRaw);
+  return sql !== db() || includeRaw
+    ? load()
+    : readData("product-snapshots", [storeId, from, to], load);
+}
+async function loadSavedStoreProducts(
   storeId: string,
   from: string,
   to: string,
@@ -124,8 +137,12 @@ export async function storeProducts(
       lock.release();
     }
   } else data = await savedStoreProducts(store.id, startDate, endDate);
-  const links =
-    await db()`SELECT product_id,campaign_id FROM product_campaign_links WHERE store_id=${store.id}`;
+  const links = await readData(
+    "product-links",
+    [store.id],
+    () =>
+      db()`SELECT product_id,campaign_id FROM product_campaign_links WHERE store_id=${store.id}`,
+  );
   const { raw, productDaily, ...visible } = data || {
     products: [],
     campaigns: [],

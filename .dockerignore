@@ -3,6 +3,7 @@ node_modules
 .git
 .env*
 outputs
+output/
 *.tsbuildinfo
 
 .local/

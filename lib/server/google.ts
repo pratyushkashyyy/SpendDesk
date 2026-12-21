@@ -125,6 +125,25 @@ export function createAdsQuery(transport: AdsTransport) {
   };
 }
 export const adsQuery = createAdsQuery(governedTransport);
+export async function listAccessibleAdsCustomers(auth: AdsAuth) {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${auth.accessToken}`,
+  };
+  if (auth.config.developerToken)
+    headers["developer-token"] = auth.config.developerToken;
+  const result = await governedTransport(
+    `https://googleads.googleapis.com/${process.env.GOOGLE_ADS_API_VERSION || "v25"}/customers:listAccessibleCustomers`,
+    { method: "GET", headers },
+    auth,
+  );
+  return [
+    ...new Set<string>(
+      (result.resourceNames || []).map((name: string) =>
+        name.replace(/^customers\//, ""),
+      ),
+    ),
+  ];
+}
 function policyDetails(entries: any[] = []) {
   return entries
     .map((entry) => {

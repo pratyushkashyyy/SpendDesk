@@ -1,5 +1,6 @@
 import { guard } from "@/lib/server/auth";
 import { db } from "@/lib/server/db";
+import { cachedRead } from "@/lib/server/read-cache";
 import { refreshBudgetHistory } from "@/lib/server/budget-history";
 import { buildBudgetHistory } from "@/lib/budget-history";
 export async function POST(request: Request) {
@@ -44,16 +45,24 @@ export async function POST(request: Request) {
       },
       { status: 400 },
     );
-  const [states, events, observed] = await Promise.all([
-    db()`SELECT * FROM budget_states WHERE store_id=${id}::uuid`,
-    db()`SELECT * FROM google_budget_events WHERE store_id=${id}::uuid ORDER BY changed_at DESC LIMIT 30`,
-    db()`SELECT * FROM budget_observed_changes WHERE store_id=${id}::uuid ORDER BY observed_at DESC LIMIT 20`,
-  ]);
-  return Response.json({
-    history: buildBudgetHistory(
-      states[0] as any,
-      events as any,
-      observed as any,
-    ),
-  });
+  const {
+    value: [states, events, observed],
+    cache,
+  } = await cachedRead("budget-history", [id], () =>
+    Promise.all([
+      db()`SELECT * FROM budget_states WHERE store_id=${id}::uuid`,
+      db()`SELECT * FROM google_budget_events WHERE store_id=${id}::uuid ORDER BY changed_at DESC LIMIT 30`,
+      db()`SELECT * FROM budget_observed_changes WHERE store_id=${id}::uuid ORDER BY observed_at DESC LIMIT 20`,
+    ]),
+  );
+  return Response.json(
+    {
+      history: buildBudgetHistory(
+        states[0] as any,
+        events as any,
+        observed as any,
+      ),
+    },
+    { headers: { "Cache-Control": "no-store", "X-SpendDesk-Cache": cache } },
+  );
 }

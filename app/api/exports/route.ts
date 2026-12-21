@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { guard } from "@/lib/server/auth";
 import { db } from "@/lib/server/db";
+import { cachedRead } from "@/lib/server/read-cache";
 import { processExportJobs } from "@/lib/server/export-jobs";
 import { validDate } from "@/lib/reporting";
 
@@ -17,8 +18,12 @@ export async function GET() {
   const denied = await guard();
   if (denied) return denied;
   try {
-    const jobs =
-      await db()`SELECT id,start_date::text AS "from",end_date::text AS "to",status,filename,error FROM export_jobs ORDER BY created_at DESC`;
+    const { value: jobs, cache } = await cachedRead(
+      "export-jobs",
+      [],
+      () =>
+        db()`SELECT id,start_date::text AS "from",end_date::text AS "to",status,filename,error FROM export_jobs ORDER BY created_at DESC`,
+    );
     if (
       jobs.some(
         (job) => job.status === "pending" || job.status === "processing",
@@ -27,7 +32,7 @@ export async function GET() {
       prepare();
     return Response.json(
       { jobs },
-      { headers: { "Cache-Control": "no-store" } },
+      { headers: { "Cache-Control": "no-store", "X-SpendDesk-Cache": cache } },
     );
   } catch {
     return Response.json({ error: "Could not load exports." }, { status: 503 });

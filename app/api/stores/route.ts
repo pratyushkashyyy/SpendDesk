@@ -1,10 +1,11 @@
-import { recordHealth } from "@/lib/server/connection-health";
+import { healthKey, recordHealth } from "@/lib/server/connection-health";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { guard } from "@/lib/server/auth";
 import { db } from "@/lib/server/db";
 import { encrypt } from "@/lib/server/crypto";
 import { normalizeDomain } from "@/lib/reporting";
+import { googleAdsAccounts } from "@/lib/server/google-accounts";
 const schema = z.object({
   id: z.uuid().optional(),
   name: z.string().trim().min(1).max(80),
@@ -23,6 +24,55 @@ const schema = z.object({
   clientSecret: z.string().max(500).optional(),
   accessToken: z.string().max(500).optional(),
 });
+export async function DELETE(request: Request) {
+  const denied = await guard(request);
+  if (denied) return denied;
+  try {
+    const { id } = z.object({ id: z.uuid() }).parse(await request.json());
+    return await db().begin(async (tx) => {
+      // Coordinate with background jobs so removal cannot interrupt their writes.
+      for (const key of [734052, 734053, 734055, 734057]) {
+        const [lock] =
+          await tx`SELECT pg_try_advisory_xact_lock(${key}) AS acquired`;
+        if (!lock.acquired)
+          return Response.json(
+            {
+              error:
+                "A refresh or export is running. Wait for it to finish, then remove this store.",
+            },
+            { status: 409 },
+          );
+      }
+      const [lock] =
+        await tx`SELECT pg_try_advisory_xact_lock(hashtextextended(${`products:${id}`},0)) AS acquired`;
+      if (!lock.acquired)
+        return Response.json(
+          {
+            error:
+              "This store is refreshing. Wait for it to finish, then try again.",
+          },
+          { status: 409 },
+        );
+      const [store] =
+        await tx`DELETE FROM stores WHERE id=${id} RETURNING domain`;
+      if (!store)
+        return Response.json({ error: "Store not found." }, { status: 404 });
+      // Store reports, product snapshots, links and budget history cascade on delete.
+      await tx`DELETE FROM settings WHERE key=${healthKey("shop", store.domain)}`;
+      return Response.json({ ok: true });
+    });
+  } catch (error) {
+    if (error instanceof z.ZodError || error instanceof SyntaxError)
+      return Response.json(
+        { error: "Choose a valid store to remove." },
+        { status: 400 },
+      );
+    return Response.json(
+      { error: "Could not remove this store. Please try again." },
+      { status: 500 },
+    );
+  }
+}
 export async function POST(request: Request) {
   const denied = await guard(request);
   if (denied) return denied;
@@ -49,6 +99,30 @@ export async function POST(request: Request) {
             accessToken: input.accessToken,
           })
         : null;
+    const [previous] = input.id
+      ? await db()`SELECT cid,group_id,manager_cid FROM stores WHERE id=${input.id}`
+      : [];
+    if (
+      !previous ||
+      previous.cid !== input.cid ||
+      previous.group_id !== input.group
+    ) {
+      const discovery = await googleAdsAccounts(input.group);
+      const account = discovery.accounts.find(
+        (account) => account.cid === input.cid,
+      );
+      if (!account)
+        return Response.json(
+          {
+            error:
+              "Choose an available Google Ads account from the selected email. Rescan accounts if access has changed.",
+          },
+          { status: 400 },
+        );
+      input.managerCid = account.managerCid;
+    } else {
+      input.managerCid = previous.manager_cid;
+    }
     if (input.id) {
       const old = await db()`SELECT * FROM stores WHERE id=${input.id}`;
       if (!old.length)
@@ -73,8 +147,6 @@ export async function POST(request: Request) {
     } else {
       await db().begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(734053)`;
-        const [row] = await tx`SELECT count(*)::int AS count FROM stores`;
-        if (row.count >= 25) throw new Error("limit");
         await tx`INSERT INTO stores(id,name,domain,cid,group_id,manager_cid,shop_cipher) VALUES(${randomUUID()},${input.name},${domain},${input.cid},${input.group},${input.managerCid},${cipher})`;
       });
     }
@@ -96,12 +168,9 @@ export async function POST(request: Request) {
       );
     return Response.json(
       {
-        error:
-          e.message === "limit"
-            ? "All 25 store slots are in use."
-            : e.message?.includes("myshopify")
-              ? e.message
-              : "Could not save this store. Check the database and connection settings.",
+        error: e.message?.includes("myshopify")
+          ? e.message
+          : "Could not save this store. Check the database and connection settings.",
       },
       { status: 400 },
     );

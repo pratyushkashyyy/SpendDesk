@@ -8,6 +8,7 @@ import { resolvedHealth } from "@/lib/connection-health";
 import type { ConnectionHealth } from "@/lib/types";
 import { after } from "next/server";
 import { savedReports } from "@/lib/server/report-cache";
+import { cachedRead } from "@/lib/server/read-cache";
 import { syncReports } from "@/lib/server/sync";
 import { guard } from "@/lib/server/auth";
 import { db, getSetting } from "@/lib/server/db";
@@ -51,39 +52,47 @@ export async function GET(request: Request) {
       return Response.json({ error: "Choose a report date." }, { status: 400 });
     if (custom && !validDate(custom))
       return Response.json({ error: "Choose a valid date." }, { status: 400 });
-    const [
-      stores,
-      connections,
-      reports,
-      savedHealth,
-      latestReports,
-      recentReports,
-      observations,
-      budgetStates,
-      budgetEvents,
-      budgetObserved,
-    ] = await Promise.all([
-      db()`SELECT id,name,domain,cid,group_id,manager_cid,(shop_cipher IS NOT NULL) AS shop_connected FROM stores ORDER BY name`,
-      db()`SELECT group_id,email FROM google_connections ORDER BY group_id`,
-      range
-        ? savedReports(from!, to!)
-        : db()`SELECT store_id,source,report_date::text,payload,error,checked_at FROM reports WHERE report_date >= CURRENT_DATE - INTERVAL '5 days' OR report_date=${from || custom || "1900-01-01"}::date ORDER BY checked_at DESC`,
-      db()`SELECT key,value FROM settings WHERE key LIKE 'connection_health:%'`,
-      db()<
-        {
-          store_id: string;
-          source: string;
-          error: string | null;
-          checked_at: Date;
-          available: boolean;
-        }[]
-      >`SELECT DISTINCT ON (store_id,source) store_id,source,error,checked_at,available FROM (SELECT store_id,source,error,checked_at,(payload IS NOT NULL) AS available FROM reports UNION ALL SELECT store_id,source,error,checked_at,(payload IS NOT NULL) AS available FROM report_ranges) snapshots ORDER BY store_id,source,checked_at DESC`,
-      db()`SELECT store_id,source,report_date::text,payload,error FROM reports WHERE report_date >= CURRENT_DATE - INTERVAL '2 days'`,
-      db()`SELECT store_id,source,report_date::text,observed_at,payload FROM report_observations WHERE observed_at >= now() - INTERVAL '50 hours' ORDER BY observed_at DESC`,
-      db()`SELECT * FROM budget_states`,
-      db()`SELECT * FROM (SELECT *,ROW_NUMBER() OVER(PARTITION BY store_id ORDER BY changed_at DESC) AS position FROM google_budget_events) events WHERE position<=30`,
-      db()`SELECT * FROM (SELECT *,ROW_NUMBER() OVER(PARTITION BY store_id ORDER BY observed_at DESC) AS position FROM budget_observed_changes) changes WHERE position<=20`,
-    ]);
+    const {
+      value: [
+        stores,
+        connections,
+        reports,
+        savedHealth,
+        latestReports,
+        recentReports,
+        observations,
+        budgetStates,
+        budgetEvents,
+        budgetObserved,
+      ],
+      cache,
+    } = await cachedRead(
+      "dashboard-data",
+      [range, from, to, custom, Math.floor(Date.now() / 60000)],
+      () =>
+        Promise.all([
+          db()`SELECT id,name,domain,cid,group_id,manager_cid,(shop_cipher IS NOT NULL) AS shop_connected FROM stores ORDER BY name`,
+          db()`SELECT group_id,email FROM google_connections ORDER BY group_id`,
+          range
+            ? savedReports(from!, to!)
+            : db()`SELECT store_id,source,report_date::text,payload,error,checked_at FROM reports WHERE report_date >= CURRENT_DATE - INTERVAL '5 days' OR report_date=${from || custom || "1900-01-01"}::date ORDER BY checked_at DESC`,
+          db()`SELECT key,value FROM settings WHERE key LIKE 'connection_health:%'`,
+          db()<
+            {
+              store_id: string;
+              source: string;
+              error: string | null;
+              checked_at: Date;
+              available: boolean;
+            }[]
+          >`SELECT DISTINCT ON (store_id,source) store_id,source,error,checked_at,available FROM (SELECT store_id,source,error,checked_at,(payload IS NOT NULL) AS available FROM reports UNION ALL SELECT store_id,source,error,checked_at,(payload IS NOT NULL) AS available FROM report_ranges) snapshots ORDER BY store_id,source,checked_at DESC`,
+          db()`SELECT store_id,source,report_date::text,payload,error FROM reports WHERE report_date >= CURRENT_DATE - INTERVAL '2 days'`,
+          db()`SELECT store_id,source,report_date::text,observed_at,payload FROM report_observations WHERE observed_at >= now() - INTERVAL '50 hours' ORDER BY observed_at DESC`,
+          db()`SELECT * FROM budget_states`,
+          db()`SELECT * FROM (SELECT *,ROW_NUMBER() OVER(PARTITION BY store_id ORDER BY changed_at DESC) AS position FROM google_budget_events) events WHERE position<=30`,
+          db()`SELECT * FROM (SELECT *,ROW_NUMBER() OVER(PARTITION BY store_id ORDER BY observed_at DESC) AS position FROM budget_observed_changes) changes WHERE position<=20`,
+        ]),
+    );
     const health = new Map<string, ConnectionHealth>(
       savedHealth.map((row) => [row.key, JSON.parse(row.value)]),
     );
@@ -154,7 +163,7 @@ export async function GET(request: Request) {
       };
     });
     // Reads reuse durable snapshots; only absent source/date pairs need providers.
-    if (from && to) {
+    if (from && to && url.searchParams.get("savedOnly") !== "1") {
       const key = from === to ? from : `${from} – ${to}`;
       const missing = stores.some((store) =>
         ["ads", ...(store.shop_connected ? ["shop"] : [])].some(
@@ -229,7 +238,7 @@ export async function GET(request: Request) {
         database: true,
         sync: storedSync,
       },
-      { headers: { "Cache-Control": "no-store" } },
+      { headers: { "Cache-Control": "no-store", "X-SpendDesk-Cache": cache } },
     );
   } catch {
     return Response.json(

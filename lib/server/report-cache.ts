@@ -1,10 +1,24 @@
 import { db } from "./db";
 import { combineDailyReports, type SavedReport } from "../report-ranges";
+import { readData } from "./read-cache";
+import type postgres from "postgres";
+type ReportSql = ReturnType<typeof db> | postgres.TransactionSql;
 
 export async function savedReports(
   from: string,
   to: string,
-  sql = db(),
+  sql: ReportSql = db(),
+): Promise<SavedReport[]> {
+  // Reserved/transactional callers must see their own writes immediately.
+  if (sql !== db()) return loadSavedReports(from, to, sql);
+  return readData("saved-reports", [from, to], () =>
+    loadSavedReports(from, to, sql),
+  );
+}
+async function loadSavedReports(
+  from: string,
+  to: string,
+  sql: ReportSql = db(),
 ): Promise<SavedReport[]> {
   const daily = await sql<
     SavedReport[]

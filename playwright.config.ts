@@ -35,7 +35,25 @@ await testDb.unsafe(
 await testDb.unsafe(
   readFileSync("db/migrations/010_campaign_activity.sql", "utf8"),
 );
-await testDb`TRUNCATE google_budget_events,budget_observed_changes,budget_states,google_ads_operations,google_ads_quota_state,report_observations,mcp_oauth,export_jobs, product_campaign_links,store_product_snapshots,report_ranges,reports,stores,google_connections,settings,oauth_states,auth_attempts`;
+await testDb.unsafe(
+  readFileSync("db/migrations/012_ad_group_tracker.sql", "utf8"),
+);
+await testDb.unsafe(
+  readFileSync("db/migrations/013_tracker_quota_status.sql", "utf8"),
+);
+await testDb.unsafe(
+  readFileSync("db/migrations/014_tracker_sheet_dates.sql", "utf8"),
+);
+await testDb.unsafe(
+  readFileSync("db/migrations/015_tracker_status_backfill.sql", "utf8"),
+);
+await testDb.unsafe(
+  readFileSync("db/migrations/016_tracker_redis_cache.sql", "utf8"),
+);
+await testDb.unsafe(
+  readFileSync("db/migrations/017_app_read_cache.sql", "utf8"),
+);
+await testDb`TRUNCATE ad_group_tracker_sheet_imports,ad_group_tracker_campaigns,ad_group_tracker_accounts,google_budget_events,budget_observed_changes,budget_states,google_ads_operations,google_ads_quota_state,report_observations,mcp_oauth,export_jobs, product_campaign_links,store_product_snapshots,report_ranges,reports,stores,google_connections,settings,oauth_states,auth_attempts`;
 await testDb.end();
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -61,6 +79,7 @@ export default defineConfig({
     env: {
       STOREDESK_BROWSER_TEST: "true",
       DATABASE_URL: databaseUrl,
+      REDIS_URL: process.env.REDIS_TEST_URL || "",
       APP_URL: "http://127.0.0.1:3100",
       LOCAL_DEV_AUTH: "false",
       SESSION_SECRET: local.SESSION_SECRET,

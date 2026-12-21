@@ -7,12 +7,14 @@ import { dateInZone } from "../reporting";
 import { GoogleQuotaPause, googleQuotaScope } from "./google-quota";
 import { refreshStoreProducts, savedStoreProducts } from "./store-products";
 import { parseBudgetEvents } from "./budget-history";
+import type { SyncIssue } from "../types";
 export type SyncStatus = {
   running: boolean;
   startedAt: string;
   finishedAt?: string;
   synced: number;
   errors: number;
+  issues?: SyncIssue[];
   deferred?: number;
   detailsSynced?: number;
   detailsDeferred?: number;
@@ -38,6 +40,7 @@ export async function syncReports(
     startedAt: new Date().toISOString(),
     synced: 0,
     errors: 0,
+    issues: [],
     deferred: 0,
     detailsSynced: 0,
     detailsDeferred: 0,
@@ -224,6 +227,29 @@ export async function syncReports(
             }
             const message =
               e instanceof Error ? e.message : "Sync failed. Try again.";
+            const issueFrom = recentDays
+              ? dateInZone(timezone, 1 - recentDays)
+              : fetchFrom || reportDate;
+            const issueTo = fetchTo || reportDate;
+            // One visible issue per store/source, even when several dates fail.
+            const issue = status.issues!.find(
+              (issue) =>
+                issue.storeId === store.id &&
+                issue.source === source &&
+                issue.message === message,
+            );
+            if (issue) {
+              issue.from = issue.from < issueFrom ? issue.from : issueFrom;
+              issue.to = issue.to > issueTo ? issue.to : issueTo;
+            } else
+              status.issues!.push({
+                storeId: store.id,
+                storeName: store.name,
+                source,
+                message,
+                from: issueFrom,
+                to: issueTo,
+              });
             if (recentDays) {
               const dates = Array.from({ length: recentDays }, (_, index) =>
                 dateInZone(timezone, -index),
@@ -240,6 +266,20 @@ export async function syncReports(
         }
       }
       if (!missingOnly || !existing.has(`${store.id}:details`)) {
+        let detailsFrom = customDate || dateInZone("Asia/Kolkata", -3);
+        let detailsTo = endDate || customDate || dateInZone("Asia/Kolkata");
+        const detailIssue = (
+          source: "campaigns" | "catalog",
+          message: string,
+        ) =>
+          status.issues!.push({
+            storeId: store.id,
+            storeName: store.name,
+            source,
+            message,
+            from: detailsFrom,
+            to: detailsTo,
+          });
         try {
           const token = tokens.get(store.group_id);
           if (token instanceof Error) throw token;
@@ -251,10 +291,12 @@ export async function syncReports(
           const [latest] =
             await connection`SELECT payload FROM reports WHERE store_id=${store.id} AND source='ads' AND payload IS NOT NULL ORDER BY checked_at DESC LIMIT 1`;
           const timezone = latest?.payload?.timezone || "Asia/Kolkata";
+          detailsFrom = customDate || dateInZone(timezone, -3);
+          detailsTo = endDate || customDate || dateInZone(timezone);
           const details = await refreshStoreProducts(
             store,
-            customDate || dateInZone(timezone, -3),
-            endDate || customDate || dateInZone(timezone),
+            detailsFrom,
+            detailsTo,
             latest?.payload?.currency || "",
             timezone,
             connection,
@@ -264,6 +306,9 @@ export async function syncReports(
           if (details.syncComplete)
             status.detailsSynced = (status.detailsSynced || 0) + 1;
           if (details.adsError || details.catalogError) status.errors++;
+          if (details.adsError) detailIssue("campaigns", details.adsError);
+          if (details.catalogError)
+            detailIssue("catalog", details.catalogError);
         } catch (error) {
           if (error instanceof GoogleQuotaPause) {
             status.deferred = (status.deferred || 0) + 1;
@@ -278,6 +323,12 @@ export async function syncReports(
               pausedScopes.set(googleQuotaScope(token.config.clientId), error);
           } else {
             status.errors++;
+            detailIssue(
+              "campaigns",
+              error instanceof Error
+                ? error.message
+                : "Campaign detail sync failed.",
+            );
             console.error(
               JSON.stringify({
                 event: "campaign_detail_sync_failed",

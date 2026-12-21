@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import postgres from "postgres";
 import { db, putSetting, getSetting } from "../../lib/server/db";
 import { saveGoogleConnection } from "../../lib/server/google-connections";
@@ -72,7 +74,16 @@ await sql.unsafe(
     "utf8",
   ),
 );
-for (const name of ["009_budget_history", "010_campaign_activity"])
+for (const name of [
+  "009_budget_history",
+  "010_campaign_activity",
+  "012_ad_group_tracker",
+  "013_tracker_quota_status",
+  "014_tracker_sheet_dates",
+  "015_tracker_status_backfill",
+  "016_tracker_redis_cache",
+  "017_app_read_cache",
+])
   await sql.unsafe(
     await readFile(
       new URL(`../../db/migrations/${name}.sql`, import.meta.url),
@@ -81,7 +92,7 @@ for (const name of ["009_budget_history", "010_campaign_activity"])
   );
 await sql`UPDATE google_ads_quota_policy SET spacing_ms=0`;
 await sql`TRUNCATE google_ads_operations,google_ads_quota_state`;
-await sql`TRUNCATE google_budget_events,budget_observed_changes,budget_states,report_observations,export_jobs, product_campaign_links,store_product_snapshots,report_ranges,reports,stores,google_connections,settings,oauth_states,auth_attempts`;
+await sql`TRUNCATE ad_group_tracker_sheet_imports,ad_group_tracker_campaigns,ad_group_tracker_accounts,google_budget_events,budget_observed_changes,budget_states,report_observations,export_jobs, product_campaign_links,store_product_snapshots,report_ranges,reports,stores,google_connections,settings,oauth_states,auth_attempts`;
 
 test(
   "real PostgreSQL sync stores provider values, preserves snapshots on failures, and prevents overlapping jobs",
@@ -753,7 +764,7 @@ test(
       const second = await syncReports();
       assert.equal(second.errors, 5);
       assert.equal(second.synced, 4);
-      const [preserved] =
+      let [preserved] =
         await sql`SELECT payload,error,checked_at FROM reports WHERE store_id=${id} AND source='ads' AND report_date=${dateInZone("America/Los_Angeles")}`;
       assert.equal(preserved.payload.spend, 105);
       assert.ok(preserved.error);
@@ -761,6 +772,78 @@ test(
       assert.equal(status.running, false);
       assert.equal(status.errors, 5);
       assert.ok(status.finishedAt);
+      assert.equal(status.failed, undefined);
+      assert.deepEqual(
+        status.issues.map((issue: any) => [
+          issue.storeId,
+          issue.storeName,
+          issue.source,
+        ]),
+        [
+          [id, "Integration fixture", "ads"],
+          [id, "Integration fixture", "campaigns"],
+        ],
+      );
+      assert.equal(
+        status.issues[0].from,
+        dateInZone("America/Los_Angeles", -3),
+      );
+      assert.equal(status.issues[0].to, dateInZone("America/Los_Angeles"));
+      // Exercise the real worker entry point. Provider failures are warnings,
+      // while invalid configuration still produces a failed process.
+      const preload = `globalThis.fetch = async (input) =>
+        String(input).includes("oauth2.googleapis.com")
+          ? Response.json({ access_token: "qa-access" })
+          : Response.json({ error: "unavailable" }, {
+              status: String(input).includes("googleads.googleapis.com") ? 403 : 402,
+            });
+        if (process.env.REDIS_URL) {
+          const {redisHealth}=await import(${JSON.stringify(new URL("../../lib/server/redis-cache.ts", import.meta.url).href)});
+          if (!(await redisHealth()).connected) throw Error('Isolated Redis connection failed');
+        }`;
+      for (const mode of ["--hourly", "--last30"]) {
+        const { stdout } = await promisify(execFile)(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            "--import",
+            `data:text/javascript;base64,${Buffer.from(preload).toString("base64")}`,
+            "scripts/sync.ts",
+            mode,
+          ],
+          {
+            env: {
+              ...process.env,
+              REDIS_URL: process.env.REDIS_TEST_URL || "",
+            },
+            timeout: 15000,
+          },
+        );
+        const result = JSON.parse(stdout.trim().split("\n").at(-1)!);
+        assert.ok(result.errors > 0);
+        const workerStatus = JSON.parse((await getSetting("sync_status"))!);
+        assert.equal(workerStatus.running, false);
+        assert.equal(workerStatus.failed, undefined);
+        assert.ok(
+          workerStatus.issues.some((issue: any) => issue.source === "shop"),
+        );
+        assert.ok(
+          workerStatus.issues.some((issue: any) => issue.source === "catalog"),
+        );
+      }
+      await assert.rejects(
+        promisify(execFile)(
+          process.execPath,
+          ["--import", "tsx", "scripts/sync.ts", "--hourly", "--last30"],
+          { env: process.env, timeout: 15000 },
+        ),
+        (error: any) => error.code === 1,
+      );
+      // The worker checks above made fresh failed attempts. Quota deferral must
+      // preserve this most recent snapshot and its timestamp.
+      [preserved] =
+        await sql`SELECT payload,error,checked_at FROM reports WHERE store_id=${id} AND source='ads' AND report_date=${dateInZone("America/Los_Angeles")}`;
       // Reaching the shared background threshold cannot contact Google or
       // replace saved Ads metrics with empty/zero data; Shopify keeps syncing.
       failAds = false;
@@ -807,6 +890,7 @@ test(
       assert.equal(pausedStatus.deferred, 5);
       assert.equal(pausedStatus.errors, 0);
       assert.equal(pausedStatus.running, false);
+      assert.deepEqual(pausedStatus.issues, []);
       const manual = await syncReports();
       assert.equal(
         manual.errors,
@@ -849,7 +933,7 @@ test(
       assert.ok(!cipher.token_cipher.includes("qa-refresh"));
     } finally {
       globalThis.fetch = original;
-      await sql`TRUNCATE google_budget_events,budget_observed_changes,budget_states,report_observations,export_jobs,product_campaign_links,store_product_snapshots,report_ranges,reports,stores,google_connections,settings,oauth_states,auth_attempts`;
+      await sql`TRUNCATE ad_group_tracker_sheet_imports,ad_group_tracker_campaigns,ad_group_tracker_accounts,google_budget_events,budget_observed_changes,budget_states,report_observations,export_jobs,product_campaign_links,store_product_snapshots,report_ranges,reports,stores,google_connections,settings,oauth_states,auth_attempts`;
       await sql`TRUNCATE google_ads_operations,google_ads_quota_state`;
       await sql.end();
     }

@@ -34,6 +34,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Download,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -75,16 +76,23 @@ import {
   SidebarMenuButton,
   SidebarTrigger,
   SidebarInset,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import { ComparisonValue, OrderFlowIndicator } from "@/components/store-live";
 import ExportReports from "@/components/export-reports";
 import StoreDetails from "@/components/store-details";
 import BudgetHistory, { CurrentBudget } from "@/components/budget-history";
+import AdGroupTracker from "@/components/ad-group-tracker";
 import InlineStoreCampaigns from "@/components/inline-store-campaigns";
 import DateRangeFilter from "@/components/date-range-filter";
 import { demoStores } from "@/lib/demo";
 import { dateInZone, formatMoney, validDate } from "@/lib/reporting";
-import type { DashboardData, Store, Period } from "@/lib/types";
+import type {
+  DashboardData,
+  Store,
+  Period,
+  GoogleAdsAccountOption,
+} from "@/lib/types";
 import type { ReportSelection } from "@/lib/report-selection";
 const initial: DashboardData = {
   stores: [],
@@ -126,9 +134,26 @@ function Time({ value }: { value?: string }) {
     </>
   );
 }
+function WorkspaceMenuButton(
+  props: React.ComponentProps<typeof SidebarMenuButton>,
+) {
+  const { setOpenMobile } = useSidebar();
+  return (
+    <SidebarMenuButton
+      {...props}
+      onClick={(event) => {
+        props.onClick?.(event);
+        setOpenMobile(false);
+      }}
+    />
+  );
+}
+
 export default function Dashboard({
   initialRange,
+  initialView = "overview",
 }: {
+  initialView?: string;
   initialRange: ReportSelection;
 }) {
   const [expandedStores, setExpandedStores] = useState<string[]>([]);
@@ -136,7 +161,7 @@ export default function Dashboard({
     setExpandedStores((ids) =>
       ids.includes(s.id) ? ids.filter((id) => id !== s.id) : [...ids, s.id],
     );
-  const [view, setView] = useState("overview"),
+  const [view, setViewState] = useState(initialView),
     [period, setPeriod] = useState<Period>(initialRange.period),
     [from, setFrom] = useState(initialRange.from),
     [to, setTo] = useState(initialRange.to),
@@ -155,6 +180,15 @@ export default function Dashboard({
     [edit, setEdit] = useState<Store | null>(null),
     [addOpen, setAddOpen] = useState(false),
     [apiOpen, setApiOpen] = useState(false);
+  const setView = useCallback((next: string) => {
+    setViewState(next);
+    const url = new URL(window.location.href);
+    url.pathname = next === "ad-group-tracker" ? "/ad-group-tracker" : "/";
+    if (next === "connections" || next === "guide")
+      url.searchParams.set("view", next);
+    else url.searchParams.delete("view");
+    window.history.replaceState(null, "", url.pathname + url.search);
+  }, []);
   const [checkingConnections, setCheckingConnections] = useState(false);
   async function checkAccess() {
     setCheckingConnections(true);
@@ -183,7 +217,7 @@ export default function Dashboard({
       const sequence = ++requestSequence.current;
       try {
         const res = await fetch(
-          `/api/dashboard?from=${requestedFrom}&to=${requestedTo}`,
+          `/api/dashboard?from=${requestedFrom}&to=${requestedTo}${view === "ad-group-tracker" ? "&savedOnly=1" : ""}`,
           { signal: AbortSignal.timeout(20000) },
         );
         if (res.status === 401) {
@@ -202,7 +236,7 @@ export default function Dashboard({
         if (sequence === requestSequence.current) setLoading(false);
       }
     },
-    [from, to],
+    [from, to, view],
   );
   useEffect(() => {
     load();
@@ -216,7 +250,9 @@ export default function Dashboard({
   }, [data.connectionCheck?.running, load]);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get("view") === "connections") setView("connections");
+    const requestedView = params.get("view");
+    if (requestedView === "connections" || requestedView === "guide")
+      setView(requestedView);
     const n = params.get("notice");
     if (n) setNotice(n.replaceAll("-", " "));
   }, []);
@@ -393,11 +429,16 @@ export default function Dashboard({
           <SidebarMenu>
             {[
               { id: "overview", label: "Overview", icon: ChartNoAxesCombined },
+              {
+                id: "ad-group-tracker",
+                label: "Ad Group Tracker",
+                icon: ChartNoAxesCombined,
+              },
               { id: "connections", label: "Connections", icon: Link2 },
               { id: "guide", label: "Setup guide", icon: BookOpen },
             ].map((item) => (
               <SidebarMenuItem key={item.id}>
-                <SidebarMenuButton
+                <WorkspaceMenuButton
                   isActive={view === item.id}
                   onClick={() => setView(item.id)}
                   className="nav-button"
@@ -409,7 +450,7 @@ export default function Dashboard({
                   {item.id === "connections" && (
                     <span className="nav-badge">{data.google.length}</span>
                   )}
-                </SidebarMenuButton>
+                </WorkspaceMenuButton>
               </SidebarMenuItem>
             ))}
           </SidebarMenu>
@@ -489,9 +530,11 @@ export default function Dashboard({
             <strong>
               {view === "overview"
                 ? "Overview"
-                : view === "connections"
-                  ? "Connections"
-                  : "Setup guide"}
+                : view === "ad-group-tracker"
+                  ? "Ad Group Tracker"
+                  : view === "connections"
+                    ? "Connections"
+                    : "Setup guide"}
             </strong>
           </div>
           <div className="topbar-right">
@@ -509,36 +552,44 @@ export default function Dashboard({
               <h1>
                 {view === "overview"
                   ? "Store overview"
-                  : view === "connections"
-                    ? "Your connections"
-                    : "Let’s connect your stores"}
+                  : view === "ad-group-tracker"
+                    ? "Ad Group Tracker"
+                    : view === "connections"
+                      ? "Your connections"
+                      : "Let’s connect your stores"}
               </h1>
               <p className="muted">
                 {view === "overview"
                   ? "Every store. Every ad account. One clear view."
-                  : view === "connections"
-                    ? "Manage your Google accounts and store connections."
-                    : "Start with one store, verify its numbers, then connect the rest."}
+                  : view === "ad-group-tracker"
+                    ? "Track the last verified ad group creation for each campaign."
+                    : view === "connections"
+                      ? "Manage your Google accounts and store connections."
+                      : "Start with one store, verify its numbers, then connect the rest."}
               </p>
             </div>
-            <Button
-              variant="outline"
-              className="refresh-button"
-              onClick={() => refresh()}
-              disabled={
-                syncing || data.sync?.running || !data.stores.length || demo
-              }
-            >
-              <RefreshCw size={15} className={syncing ? "spin" : ""} />
-              {syncing
-                ? "Requesting…"
-                : data.sync?.running
-                  ? "Syncing…"
-                  : "Refresh data"}
-            </Button>
+            {view !== "ad-group-tracker" && (
+              <Button
+                variant="outline"
+                className="refresh-button"
+                onClick={() => refresh()}
+                disabled={
+                  syncing || data.sync?.running || !data.stores.length || demo
+                }
+              >
+                <RefreshCw size={15} className={syncing ? "spin" : ""} />
+                {syncing
+                  ? "Requesting…"
+                  : data.sync?.running
+                    ? "Syncing…"
+                    : "Refresh data"}
+              </Button>
+            )}
           </div>
-          {!demo && <ExportReports refreshKey={exportRefreshKey} />}
-          {notice && (
+          {view !== "ad-group-tracker" && !demo && (
+            <ExportReports refreshKey={exportRefreshKey} />
+          )}
+          {view !== "ad-group-tracker" && notice && (
             <div className="notice" role="status">
               <Info size={16} />
               <span>{notice}</span>
@@ -550,7 +601,7 @@ export default function Dashboard({
               </button>
             </div>
           )}
-          {!demo && data.googleQuota && (
+          {view !== "ad-group-tracker" && !demo && data.googleQuota && (
             <div className="sync-status-line" role="status">
               <Info size={13} />
               Google API: {data.googleQuota.used.toLocaleString()} /{" "}
@@ -577,7 +628,7 @@ export default function Dashboard({
                 : ""}
             </div>
           )}
-          {data.sync && (
+          {view !== "ad-group-tracker" && data.sync && (
             <div className="sync-status-line" role="status">
               <Clock3 size={13} />
               {data.sync.running
@@ -586,7 +637,9 @@ export default function Dashboard({
                   ? "Last sync failed"
                   : data.sync.deferred
                     ? "Last sync finished · Ads paused"
-                    : "Last sync finished"}{" "}
+                    : data.sync.errors
+                      ? "Last sync finished with source issues"
+                      : "Last sync finished"}{" "}
               · {data.sync.synced} source reports fetched · {data.sync.errors}{" "}
               source errors
               {!!data.sync.detailsSynced && (
@@ -610,7 +663,43 @@ export default function Dashboard({
               )}
             </div>
           )}
-          {error && (
+          {view !== "ad-group-tracker" && !!data.sync?.issues?.length && (
+            <div className="notice error" role="alert">
+              <AlertCircle size={16} className="shrink-0" />
+              <div>
+                <strong>Some sources need attention</strong>
+                <p>
+                  Other stores and sources continue syncing. Previously saved
+                  data remains available for the affected sources.
+                </p>
+                <ul className="mt-2 space-y-2">
+                  {data.sync.issues.map((issue, index) => (
+                    <li key={`${issue.storeId}:${issue.source}:${index}`}>
+                      <strong>
+                        {issue.storeName} ·{" "}
+                        {
+                          {
+                            ads: "Google Ads reports",
+                            shop: "Shopify reports",
+                            campaigns: "Campaign reports",
+                            catalog: "Shopify catalog",
+                          }[issue.source]
+                        }
+                      </strong>
+                      {" — "}
+                      {issue.message}
+                      <div className="text-xs mt-1">
+                        {issue.from === issue.to
+                          ? issue.from
+                          : `${issue.from} – ${issue.to}`}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+          {view !== "ad-group-tracker" && error && (
             <div className="notice error" role="alert">
               <AlertCircle size={16} />
               {error}
@@ -619,6 +708,7 @@ export default function Dashboard({
               </Button>
             </div>
           )}
+          {view === "ad-group-tracker" && <AdGroupTracker />}
           {view === "overview" && (
             <>
               {demo && (
@@ -645,10 +735,7 @@ export default function Dashboard({
                   </span>
                   <div>
                     <p>Store accounts</p>
-                    <strong>
-                      {demo ? "25" : data.stores.length}
-                      <small> / 25</small>
-                    </strong>
+                    <strong>{demo ? "25" : data.stores.length}</strong>
                   </div>
                 </div>
                 <div>
@@ -1105,7 +1192,8 @@ export default function Dashboard({
                     <SourceIcon source="shopify" />
                     <strong>Shopify</strong>
                     <span className="subtle-tag">
-                      {data.stores.filter((s) => s.shopConnected).length}/25
+                      {data.stores.filter((s) => s.shopConnected).length}/
+                      {data.stores.length}
                       stores
                     </span>
                   </div>
@@ -1267,7 +1355,7 @@ export default function Dashboard({
                 <div>
                   <h2>
                     Store mappings{" "}
-                    <span className="count-pill">{data.stores.length}/25</span>
+                    <span className="count-pill">{data.stores.length}</span>
                   </h2>
                   <p className="muted">
                     One Shopify store linked to one Google Ads CID.
@@ -1518,6 +1606,17 @@ export default function Dashboard({
             "Store mapping saved. Refresh data after connecting both sources.",
           );
         }}
+        onRemoved={(store) => {
+          ++requestSequence.current;
+          setData((current) => ({
+            ...current,
+            stores: current.stores.filter((s) => s.id !== store.id),
+          }));
+          setExpandedStores((ids) => ids.filter((id) => id !== store.id));
+          setEdit(null);
+          setNotice(`${store.name} removed from your dashboard.`);
+          void load();
+        }}
       />
       <ApiDialog
         open={apiOpen}
@@ -1636,20 +1735,97 @@ function StoreDialog({
   store,
   connections,
   onSaved,
+  onRemoved,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   store: Store | null;
   connections: DashboardData["google"];
   onSaved: () => void;
+  onRemoved: (store: Store) => void;
 }) {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
+    [confirmRemove, setConfirmRemove] = useState(false),
     [group, setGroup] = useState("");
+  const [cid, setCid] = useState("");
+  const [accounts, setAccounts] = useState<GoogleAdsAccountOption[]>([]);
+  const [accountsLoading, setAccountsLoading] = useState(false);
+  const [accountsError, setAccountsError] = useState("");
+  const [scanVersion, setScanVersion] = useState(0);
+  const accountSequence = useRef(0);
   useEffect(() => {
     setError("");
-    setGroup(String(store?.group || connections[0]?.group || ""));
-  }, [open, store, connections]);
+    setConfirmRemove(false);
+    setGroup(store ? String(store.group) : "");
+    setCid(store?.cid || "");
+    setAccounts([]);
+    setAccountsError("");
+    setAccountsLoading(false);
+    setScanVersion(0);
+  }, [open, store?.id]);
+  useEffect(() => {
+    if (!open || !group) return;
+    const controller = new AbortController();
+    const sequence = ++accountSequence.current;
+    setAccountsLoading(true);
+    setAccountsError("");
+    void (async () => {
+      try {
+        const response = await fetch("/api/google/accounts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            group: Number(group),
+            refresh: scanVersion > 0,
+          }),
+          signal: controller.signal,
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        if (sequence !== accountSequence.current || controller.signal.aborted)
+          return;
+        setAccounts(result.accounts);
+        setAccountsError((result.errors || []).join(" "));
+      } catch (error) {
+        if (!controller.signal.aborted && sequence === accountSequence.current)
+          setAccountsError((error as Error).message);
+      } finally {
+        if (!controller.signal.aborted && sequence === accountSequence.current)
+          setAccountsLoading(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [open, group, scanVersion]);
+  const savedAccount =
+    store && String(store.group) === group && store.cid === cid;
+  const selectedAccount = accounts.find((account) => account.cid === cid);
+  const savedAccountAvailable = store && String(store.group) === group;
+  const canSaveAccount =
+    savedAccount ||
+    (selectedAccount &&
+      (!selectedAccount.mappedStoreId ||
+        selectedAccount.mappedStoreId === store?.id));
+  async function remove() {
+    if (!store || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/stores", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: store.id }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error);
+      onOpenChange(false);
+      onRemoved(store);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
@@ -1662,6 +1838,7 @@ function StoreDialog({
         body: JSON.stringify({
           ...Object.fromEntries(f),
           group: Number(group),
+          cid,
           ...(store ? { id: store.id } : {}),
         }),
       });
@@ -1676,16 +1853,179 @@ function StoreDialog({
     }
   }
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="setup-dialog">
+    <Dialog
+      open={open}
+      onOpenChange={(value) => {
+        if (!busy) onOpenChange(value);
+      }}
+    >
+      <DialogContent className="setup-dialog" showCloseButton={!busy}>
         <DialogTitle>
-          {store ? "Edit store connection" : "Add a store"}
+          {confirmRemove
+            ? "Remove store?"
+            : store
+              ? "Edit store connection"
+              : "Add a store"}
         </DialogTitle>
         <DialogDescription>
-          Link one Shopify store to its Google Ads customer ID.
+          {confirmRemove
+            ? `Remove ${store?.name} (${store?.domain}) from this dashboard? Its saved credentials, reports, product data and budget history will be permanently deleted. Your Shopify store and Google Ads account will stay unchanged. Previously generated exports are kept.`
+            : "Choose a Google email, select its Ads account, then link your Shopify store."}
         </DialogDescription>
-        <form onSubmit={save} className="setup-form" key={store?.id || "new"}>
-          <div className="form-grid">
+        {confirmRemove ? (
+          <div className="setup-form">
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="form-actions">
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setConfirmRemove(false);
+                  setError("");
+                }}
+              >
+                Keep store
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={busy}
+                onClick={() => void remove()}
+              >
+                <Trash2 size={15} />
+                {busy ? "Removing…" : "Remove store"}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={save} className="setup-form" key={store?.id || "new"}>
+            <label>
+              Google email
+              <Select
+                value={group}
+                onValueChange={(value) => {
+                  accountSequence.current++;
+                  setGroup(value || "");
+                  setCid("");
+                  setAccounts([]);
+                  setAccountsError("");
+                  setScanVersion(0);
+                }}
+                disabled={busy}
+              >
+                <SelectTrigger aria-label="Google email">
+                  <SelectValue>
+                    {connections.find(
+                      (connection) => String(connection.group) === group,
+                    )?.email || "Choose Google email"}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {connections.map((connection) => (
+                    <SelectItem
+                      key={connection.group}
+                      value={String(connection.group)}
+                    >
+                      {connection.email}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </label>
+            {!connections.length && (
+              <p className="muted">
+                Connect a Google email in Connections before adding a store.
+              </p>
+            )}
+            <label>
+              Google Ads account
+              <Select
+                value={cid}
+                onValueChange={(value) => setCid(value || "")}
+                disabled={!group || accountsLoading || busy}
+              >
+                <SelectTrigger aria-label="Google Ads account">
+                  <SelectValue>
+                    {selectedAccount
+                      ? `${selectedAccount.name} · ${selectedAccount.cid}`
+                      : savedAccount
+                        ? `Saved account · ${store.cid}`
+                        : accountsLoading
+                          ? "Finding Ads accounts…"
+                          : "Choose Google Ads account"}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {savedAccountAvailable &&
+                    !accounts.some((account) => account.cid === store.cid) && (
+                      <SelectItem value={store.cid}>
+                        Saved account · {store.cid}
+                      </SelectItem>
+                    )}
+                  {accounts.map((account) => (
+                    <SelectItem
+                      key={account.cid}
+                      value={account.cid}
+                      disabled={
+                        !!account.mappedStoreId &&
+                        account.mappedStoreId !== store?.id
+                      }
+                    >
+                      {account.name} · {account.cid}
+                      {account.mappedStoreId &&
+                      account.mappedStoreId !== store?.id
+                        ? ` · Linked to ${account.mappedStoreName}`
+                        : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </label>
+            {group && (
+              <div>
+                {accountsLoading && (
+                  <p className="muted" role="status">
+                    Scanning accounts accessible to this email, including
+                    manager accounts…
+                  </p>
+                )}
+                {accountsError && (
+                  <p className="form-error" role="alert">
+                    {accountsError}
+                  </p>
+                )}
+                {!accountsLoading && !accountsError && !accounts.length && (
+                  <p className="muted">
+                    No enabled Ads accounts found for this email. Check its
+                    Google Ads access, then rescan.
+                  </p>
+                )}
+                {!accountsLoading && accounts.length > 0 && (
+                  <p className="muted">
+                    {accounts.length} Ads{" "}
+                    {accounts.length === 1 ? "account" : "accounts"} found.
+                    Accounts linked to another store are unavailable.
+                  </p>
+                )}
+                {selectedAccount?.managerCid && (
+                  <p className="muted">
+                    Access through manager {selectedAccount.managerCid} is
+                    configured automatically.
+                  </p>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={accountsLoading || busy}
+                  onClick={() => setScanVersion((version) => version + 1)}
+                >
+                  <RefreshCw size={13} /> Rescan accounts
+                </Button>
+              </div>
+            )}
             <label>
               Store name
               <input
@@ -1697,113 +2037,94 @@ function StoreDialog({
               />
             </label>
             <label>
-              Google Ads CID
+              Shopify domain
               <input
-                name="cid"
-                defaultValue={store?.cid}
-                placeholder="123-456-7890"
+                name="domain"
+                defaultValue={store?.domain}
+                placeholder="your-store.myshopify.com"
                 required
-                pattern="[0-9\s-]{10,14}"
               />
             </label>
-          </div>
-          <label>
-            Shopify domain
-            <input
-              name="domain"
-              defaultValue={store?.domain}
-              placeholder="your-store.myshopify.com"
-              required
-            />
-          </label>
-          <div className="form-grid">
+            <div className="form-divider" />
+            <h3>Shopify app credentials</h3>
+            <p className="muted">
+              For an app installed in the same organization as this store.{" "}
+              {store?.shopConnected
+                ? "Leave blank to keep saved credentials."
+                : "You can save the mapping now and add credentials later."}
+            </p>
             <label>
-              Google account
-              <Select value={group} onValueChange={(v) => setGroup(v || "")}>
-                <SelectTrigger aria-label="Assign Google account">
-                  <SelectValue>
-                    {connections.find((c) => String(c.group) === group)
-                      ?.email || "Connect a Google account first"}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {connections.map((c) => (
-                    <SelectItem key={c.group} value={String(c.group)}>
-                      {c.email}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </label>
-            <label>
-              Manager CID <small>(if required)</small>
+              Client ID
               <input
-                name="managerCid"
-                defaultValue={store?.managerCid}
-                placeholder="Optional"
+                name="clientId"
+                autoComplete="off"
+                placeholder="App client ID"
               />
             </label>
-          </div>
-          <div className="form-divider" />
-          <h3>Shopify app credentials</h3>
-          <p className="muted">
-            For an app installed in the same organization as this store.{" "}
-            {store?.shopConnected
-              ? "Leave blank to keep saved credentials."
-              : "You can save the mapping now and add credentials later."}
-          </p>
-          <label>
-            Client ID
-            <input
-              name="clientId"
-              autoComplete="off"
-              placeholder="App client ID"
-            />
-          </label>
-          <label>
-            Client secret
-            <input
-              name="clientSecret"
-              type="password"
-              autoComplete="new-password"
-              placeholder="Stored encrypted"
-            />
-          </label>
-          <details>
-            <summary>Use an existing Admin API access token</summary>
             <label>
-              Access token
+              Client secret
               <input
-                name="accessToken"
+                name="clientSecret"
                 type="password"
                 autoComplete="new-password"
-                placeholder="Authorized token for this store"
+                placeholder="Stored encrypted"
               />
             </label>
-            <small>
-              Use only an already authorized token. Expiring tokens need to be
-              replaced.
-            </small>
-          </details>
-          {error && (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-          <div className="form-actions">
-            <Button
-              variant="outline"
-              type="button"
-              onClick={() => onOpenChange(false)}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || !group}>
-              {busy ? "Saving…" : "Save store"}
-              <Check size={15} />
-            </Button>
-          </div>
-        </form>
+            <details>
+              <summary>Use an existing Admin API access token</summary>
+              <label>
+                Access token
+                <input
+                  name="accessToken"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder="Authorized token for this store"
+                />
+              </label>
+              <small>
+                Use only an already authorized token. Expiring tokens need to be
+                replaced.
+              </small>
+            </details>
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="form-actions">
+              {store && (
+                <Button
+                  variant="destructive"
+                  type="button"
+                  className="mr-auto"
+                  disabled={busy}
+                  onClick={() => {
+                    setError("");
+                    setConfirmRemove(true);
+                  }}
+                >
+                  <Trash2 size={15} />
+                  Remove store
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                type="button"
+                disabled={busy}
+                onClick={() => onOpenChange(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={busy || !group || !canSaveAccount}
+              >
+                {busy ? "Saving…" : "Save store"}
+                <Check size={15} />
+              </Button>
+            </div>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );

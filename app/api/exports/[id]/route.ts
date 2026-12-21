@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { guard } from "@/lib/server/auth";
 import { db } from "@/lib/server/db";
+import { cachedRead } from "@/lib/server/read-cache";
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
@@ -12,8 +13,15 @@ export async function GET(
     return Response.json({ error: "Invalid export." }, { status: 400 });
   try {
     // The client removes the file only after receiving the complete CSV.
-    const [job] =
-      await db()`SELECT csv,filename FROM export_jobs WHERE id=${id} AND status='ready'`;
+    const {
+      value: [job],
+      cache,
+    } = await cachedRead(
+      "export-download",
+      [id],
+      () =>
+        db()`SELECT csv,filename FROM export_jobs WHERE id=${id} AND status='ready'`,
+    );
     if (!job)
       return Response.json(
         { error: "This report is not ready or has already been downloaded." },
@@ -24,6 +32,7 @@ export async function GET(
         "Content-Type": "text/csv; charset=utf-8",
         "Content-Disposition": `attachment; filename="${job.filename}"`,
         "Cache-Control": "no-store",
+        "X-SpendDesk-Cache": cache,
       },
     });
   } catch {

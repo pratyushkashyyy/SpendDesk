@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { guard } from "@/lib/server/auth";
 import { db } from "@/lib/server/db";
+import { cachedRead } from "@/lib/server/read-cache";
 import { dateInZone, validDate } from "@/lib/reporting";
 import { storeProducts } from "@/lib/server/store-products";
 const idSchema = z.uuid();
@@ -42,16 +43,18 @@ export async function GET(request: Request) {
     const c = await context(id!, startDate, endDate);
     if (!c)
       return Response.json({ error: "Store not found." }, { status: 404 });
-    return Response.json(
-      await storeProducts(
-        c.store,
-        c.startDate,
-        c.endDate,
-        c.currency,
-        c.timezone,
-      ),
-      { headers: { "Cache-Control": "no-store" } },
+    const saved = await cachedRead(
+      "product-view",
+      [id, c.startDate, c.endDate, c.currency, c.timezone],
+      () =>
+        storeProducts(c.store, c.startDate, c.endDate, c.currency, c.timezone),
     );
+    return Response.json(saved.value, {
+      headers: {
+        "Cache-Control": "no-store",
+        "X-SpendDesk-Cache": saved.cache,
+      },
+    });
   } catch {
     return Response.json(
       { error: "Could not load products. Check the database and try again." },
