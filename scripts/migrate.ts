@@ -38,6 +38,7 @@ try {
       "016_tracker_redis_cache",
       "017_app_read_cache",
       "018_tracker_campaign_status",
+      "019_google_ads_manual_reserve",
     ]) {
       const existing =
         await tx`SELECT name FROM schema_migrations WHERE name=${name}`;
@@ -54,12 +55,24 @@ try {
     if (dailyLimit !== null)
       await tx`UPDATE google_ads_quota_policy SET daily_limit=${dailyLimit} WHERE singleton=TRUE`;
     const [quota] =
-      await tx`SELECT daily_limit,spacing_ms FROM google_ads_quota_policy WHERE singleton=TRUE`;
+      await tx`SELECT daily_limit,spacing_ms,google_ads_background_limit(daily_limit) AS background_limit FROM google_ads_quota_policy WHERE singleton=TRUE`;
     return quota;
   });
   console.log("Database migrations complete.");
+  const [inventory] = await sql`
+    SELECT count(DISTINCT c.customer_id) AS accounts,
+      count(*) FILTER (WHERE campaign_status = 'ENABLED') AS enabled,
+      count(*) FILTER (WHERE campaign_status = 'PAUSED') AS paused,
+      count(*) FILTER (WHERE campaign_status = 'REMOVED') AS removed,
+      count(*) FILTER (WHERE campaign_status NOT IN ('ENABLED','PAUSED','REMOVED')) AS unknown
+    FROM ad_group_tracker_campaigns c
+    JOIN ad_group_tracker_accounts a USING (customer_id)
+    JOIN stores s ON s.id = a.store_id AND s.cid = c.customer_id
+    JOIN google_connections g ON g.group_id = s.group_id
+    WHERE c.present AND regexp_replace(lower(concat_ws(' ',s.name,s.domain,a.account_name)), '[^a-z0-9]', '', 'g') NOT LIKE '%trustsbox%'`;
+  console.log("Tracker campaign inventory", JSON.stringify(inventory));
   console.log(
-    `Google Ads shared quota: ${policy.daily_limit} operations per rolling 24 hours; warning at ${Math.ceil(policy.daily_limit * 0.7)}, background pause at ${Math.ceil(policy.daily_limit * 0.8)}, spacing ${policy.spacing_ms} ms. Existing usage and cooldowns retained.`,
+    `Google Ads shared quota: ${policy.daily_limit} operations per rolling 24 hours; warning at ${Math.ceil(policy.daily_limit * 0.7)}, background pause at ${policy.background_limit}, spacing ${policy.spacing_ms} ms. Existing usage and cooldowns retained.`,
   );
 } finally {
   await sql.end();

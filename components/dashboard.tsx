@@ -610,7 +610,7 @@ export default function Dashboard({
               {data.googleQuota.exhausted
                 ? " · All Google requests paused: daily allowance exhausted."
                 : data.googleQuota.backgroundPaused
-                  ? " · Background Google sync paused at 80%; manual allowance reserved."
+                  ? " · Automatic Google sync paused at 90%. The last 10% is reserved for manual syncs."
                   : data.googleQuota.warning
                     ? " · Warning: 70% of the daily budget used."
                     : ""}

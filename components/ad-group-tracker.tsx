@@ -91,7 +91,8 @@ export default function AdGroupTracker() {
   const rows = daysSort
     ? sortTrackerByAge(filteredRows, daysSort)
     : filteredRows;
-  const inactiveRows = rows.filter((r) => r.campaignStatus === "PAUSED" || r.campaignStatus === "REMOVED");
+  const activeRows = rows.filter((r) => r.campaignStatus === "ENABLED");
+  const otherRows = rows.filter((r) => r.campaignStatus !== "ENABLED");
   const emails = [
     ...new Set(
       data.accounts
@@ -116,7 +117,7 @@ export default function AdGroupTracker() {
         </p>
       )}
       <p className="muted">
-        Saved Google Ads history · Dates in IST ·{" "}
+        Saved Google Ads history · Syncs daily at 9:00 AM IST · Dates in IST ·{" "}
         {daysSort
           ? `Days since added: ${daysSort === "asc" ? "fewest first" : "most first"}`
           : "Oldest verified date first"}
@@ -195,7 +196,7 @@ export default function AdGroupTracker() {
       <div className="tracker-status">
         <div>
           <strong>
-            {data.rows.length} campaigns ·{" "}
+            {data.rows.length} total campaigns ·{" "}
             {data.rows.filter((r) => r.createdAt).length} verified
             {data.rows.some((r) => !r.createdAt && r.reportedAddedDate) &&
               ` · ${data.rows.filter((r) => !r.createdAt && r.reportedAddedDate).length} sheet-reported`}
@@ -235,7 +236,7 @@ export default function AdGroupTracker() {
         </button>
       </div>
       <div className="tracker-table-wrap">
-        <table className="tracker-table">
+        <table className="tracker-table" aria-label="Active campaigns">
           <thead>
             <tr>
               {[
@@ -286,7 +287,7 @@ export default function AdGroupTracker() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
+            {activeRows.map((r) => (
               <tr key={`${r.customerId}:${r.campaignId}`}>
                 <td>{r.store}</td>
                 <td>
@@ -356,11 +357,11 @@ export default function AdGroupTracker() {
                 </td>
               </tr>
             ))}
-            {!rows.length && (
+            {!activeRows.length && (
               <tr>
                 <td colSpan={6}>
                   {data.rows.length
-                    ? "No campaigns match these filters."
+                    ? "No active campaigns match these filters."
                     : "No saved campaigns yet. The background sync will populate this tracker."}
                 </td>
               </tr>
@@ -368,13 +369,57 @@ export default function AdGroupTracker() {
           </tbody>
         </table>
       </div>
-      <section className="tracker-inactive" aria-labelledby="inactive-campaigns-heading">
-        <h2 id="inactive-campaigns-heading">Inactive campaigns</h2>
-        <p className="muted">Paused and removed campaigns are shown separately from the active tracker.</p>
-        <div className="tracker-table-wrap"><table className="tracker-table"><thead><tr><th>Store</th><th>Ads Account</th><th>Campaign</th><th>Status</th></tr></thead><tbody>
-          {inactiveRows.map((r) => <tr key={`inactive:${r.customerId}:${r.campaignId}`}><td>{r.store}</td><td>{r.account}<small>{r.email}</small><small>{r.customerId}</small></td><td>{r.campaign}<small>Campaign {r.campaignId}</small></td><td>{r.campaignStatus === "REMOVED" ? "Removed" : "Paused"}</td></tr>)}
-          {!inactiveRows.length && <tr><td colSpan={4}>No inactive campaigns match these filters.</td></tr>}
-        </tbody></table></div>
+      <section
+        className="tracker-inactive"
+        aria-labelledby="inactive-campaigns-heading"
+      >
+        <h2 id="inactive-campaigns-heading">
+          Inactive campaigns and unknown statuses
+        </h2>
+        <p className="muted">
+          Only campaigns marked as enabled in the latest saved sync appear in
+          the active tracker.
+        </p>
+        <div className="tracker-table-wrap">
+          <table className="tracker-table">
+            <thead>
+              <tr>
+                <th>Store</th>
+                <th>Ads Account</th>
+                <th>Campaign</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {otherRows.map((r) => (
+                <tr key={`inactive:${r.customerId}:${r.campaignId}`}>
+                  <td>{r.store}</td>
+                  <td>
+                    {r.account}
+                    <small>{r.email}</small>
+                    <small>{r.customerId}</small>
+                  </td>
+                  <td>
+                    {r.campaign}
+                    <small>Campaign {r.campaignId}</small>
+                  </td>
+                  <td>
+                    {r.campaignStatus === "REMOVED"
+                      ? "Removed"
+                      : r.campaignStatus === "PAUSED"
+                        ? "Paused"
+                        : "Unknown"}
+                  </td>
+                </tr>
+              ))}
+              {!otherRows.length && (
+                <tr>
+                  <td colSpan={4}>No other campaigns match these filters.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </section>
       <details className="tracker-sync">
         <summary>Last successful sync by account</summary>

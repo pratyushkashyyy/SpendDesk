@@ -53,6 +53,12 @@ await testDb.unsafe(
 await testDb.unsafe(
   readFileSync("db/migrations/017_app_read_cache.sql", "utf8"),
 );
+await testDb.unsafe(
+  readFileSync("db/migrations/018_tracker_campaign_status.sql", "utf8"),
+);
+await testDb.unsafe(
+  readFileSync("db/migrations/019_google_ads_manual_reserve.sql", "utf8"),
+);
 await testDb`TRUNCATE ad_group_tracker_sheet_imports,ad_group_tracker_campaigns,ad_group_tracker_accounts,google_budget_events,budget_observed_changes,budget_states,google_ads_operations,google_ads_quota_state,report_observations,mcp_oauth,export_jobs, product_campaign_links,store_product_snapshots,report_ranges,reports,stores,google_connections,settings,oauth_states,auth_attempts`;
 await testDb.end();
 export default defineConfig({

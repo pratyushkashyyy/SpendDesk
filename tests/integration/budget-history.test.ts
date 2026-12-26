@@ -29,6 +29,7 @@ for (const name of [
   "002_dynamic_google",
   "004_date_ranges",
   "007_google_ads_quota",
+  "019_google_ads_manual_reserve",
   "009_budget_history",
   "010_campaign_activity",
 ])
@@ -118,7 +119,7 @@ test("budget triggers capture real configuration changes across report dates and
     );
     // Budget imports share the exact project governor and cache across processes.
     await sql`TRUNCATE google_ads_operations,google_ads_quota_state`;
-    await sql`UPDATE google_ads_quota_policy SET daily_limit=10,spacing_ms=0`;
+    await sql`UPDATE google_ads_quota_policy SET daily_limit=20,spacing_ms=0`;
     await sql`INSERT INTO settings(key,value)VALUES('google_config',${encrypt({ clientId: "budget-test", clientSecret: "fixture", developerToken: "fixture" })}) ON CONFLICT(key)DO UPDATE SET value=EXCLUDED.value`;
     await sql`INSERT INTO google_connections(group_id,email,token_cipher)VALUES(1,'budget@example.test',${encrypt({ refreshToken: "fixture" })}) ON CONFLICT(group_id)DO UPDATE SET token_cipher=EXCLUDED.token_cipher`;
     let adsCalls = 0;
@@ -201,15 +202,15 @@ test("budget triggers capture real configuration changes across report dates and
     await refreshBudgetHistory();
     assert.equal(adsCalls, 2, "daily cache avoids repeated calls");
     const scope = googleQuotaScope("budget-test");
-    for (let i = 0; i < 6; i++)
+    for (let i = 0; i < 16; i++)
       await reserveGoogleRequest({ scope, sql: sql as any });
     await refreshBudgetHistory({ storeId: id });
-    assert.equal(adsCalls, 2, "background requests stop at 80%");
+    assert.equal(adsCalls, 2, "background requests stop at 90%");
     assert.match(
       (
         await sql`SELECT history_error FROM budget_states WHERE store_id=${id}`
       )[0].history_error,
-      /80%/,
+      /90%/,
     );
     await refreshBudgetHistory({ storeId: id, background: false });
     assert.equal(adsCalls, 4, "manual refresh can use reserved allowance");

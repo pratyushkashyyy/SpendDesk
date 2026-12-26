@@ -121,7 +121,12 @@ export async function refreshAdGroupTracker(
           adGroupChangesQuery(info.customer.timeZone),
         );
         await saveTrackerSnapshot(sql, store.cid, campaigns, events);
-        await sql`UPDATE ad_group_tracker_accounts SET last_success_at=clock_timestamp(),last_error=NULL,pause_reason=NULL,resume_at=NULL,next_sync_at=now()+INTERVAL '1 hour' WHERE customer_id=${store.cid}`;
+        // Align to the next 09:00 IST run so a late start won't skip tomorrow.
+        await sql`UPDATE ad_group_tracker_accounts SET last_success_at=clock_timestamp(),
+          last_error=NULL,pause_reason=NULL,resume_at=NULL,
+          next_sync_at=(date_trunc('day', (now() AT TIME ZONE 'Asia/Kolkata') - INTERVAL '9 hours')
+            + INTERVAL '1 day 9 hours') AT TIME ZONE 'Asia/Kolkata'
+          WHERE customer_id=${store.cid}`;
         updated++;
       } catch (error) {
         if (error instanceof GoogleQuotaPause) {

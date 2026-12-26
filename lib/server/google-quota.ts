@@ -27,7 +27,7 @@ export class GoogleQuotaPause extends Error {
   ) {
     super(
       reason === "background"
-        ? "Google API background sync paused at 80% of the rolling daily budget. Saved reports remain available; manual refreshes can use the reserved allowance."
+        ? "Google API background sync paused at 90% of the rolling daily budget. Saved reports remain available; manual refreshes can use the reserved allowance."
         : reason === "exhausted"
           ? "Google API daily quota is exhausted. Google requests are paused until allowance becomes available; saved reports remain available."
           : "Google API requests are cooling down after a rate limit. Saved reports remain available; try again after the cooldown.",
@@ -67,7 +67,8 @@ export async function googleQuotaStatus(
   sql = db(),
 ): Promise<GoogleQuotaStatus> {
   const [row] =
-    await sql`SELECT p.daily_limit,s.tracked_since,s.cooldown_until,s.exhausted_until,
+    await sql`SELECT p.daily_limit,google_ads_background_limit(p.daily_limit) AS background_limit,
+    s.tracked_since,s.cooldown_until,s.exhausted_until,
     COALESCE(SUM(o.operations),0)::integer AS used,
     MIN(o.requested_at) FILTER (WHERE o.operations=1) + INTERVAL '24 hours' AS next_release
     FROM google_ads_quota_policy p
@@ -82,7 +83,7 @@ export async function googleQuotaStatus(
     used,
     limit,
     warning: used >= Math.ceil(limit * 0.7),
-    backgroundPaused: used >= Math.ceil(limit * 0.8),
+    backgroundPaused: used >= row.background_limit,
     exhausted: used >= limit || !!future(row.exhausted_until),
     cooldownUntil: future(row.cooldown_until),
     exhaustedUntil: future(row.exhausted_until),

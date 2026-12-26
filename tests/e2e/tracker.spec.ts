@@ -25,8 +25,12 @@ test("tracker uses saved data with search, filters, oldest dates first and deskt
     ].entries()) {
       await sql`INSERT INTO stores(id,name,domain,cid,group_id) VALUES(${ids[index]},${["Sample Home Store", "Sample Beauty Store", "Trustsbox"][index]},${cid + ".myshopify.com"},${cid},${index === 1 ? 102 : 101})`;
       await sql`INSERT INTO ad_group_tracker_accounts(customer_id,store_id,account_name,last_success_at) VALUES(${cid},${ids[index]},${["Home Store Ads", "Beauty Store Ads", "Trustsbox Ads"][index]},'2026-12-21T00:00:00Z')`;
-      await sql`INSERT INTO ad_group_tracker_campaigns(customer_id,campaign_id,campaign_name,created_at,ad_group_name,event_id) VALUES(${cid},'10','Shared campaign',${index === 1 ? null : "2026-12-10T20:00:00Z"},${index === 1 ? null : "Search launch"},${index === 1 ? null : "fixture"})`;
+      await sql`INSERT INTO ad_group_tracker_campaigns(customer_id,campaign_id,campaign_status,campaign_name,created_at,ad_group_name,event_id) VALUES(${cid},'10','ENABLED','Shared campaign',${index === 1 ? null : "2026-12-10T20:00:00Z"},${index === 1 ? null : "Search launch"},${index === 1 ? null : "fixture"})`;
     }
+    await sql`INSERT INTO ad_group_tracker_campaigns(customer_id,campaign_id,campaign_status,campaign_name) VALUES
+      ('1010000001','11','PAUSED','Winter sale'),
+      ('1010000001','12','REMOVED','Spring sale'),
+      ('1010000001','13','UNKNOWN','Summer sale')`;
     await page.clock.install();
     await page.goto("/login");
     await page.getByLabel("Dashboard password").fill(password);
@@ -44,7 +48,18 @@ test("tracker uses saved data with search, filters, oldest dates first and deskt
       page.getByRole("heading", { name: "Ad Group Tracker", exact: true }),
     ).toBeVisible();
     await expect(page).toHaveURL(/\/ad-group-tracker$/);
-    const table = page.locator(".tracker-table");
+    const table = page.getByRole("table", { name: "Active campaigns" });
+    const other = page.locator(".tracker-inactive table");
+    await expect(other.locator("tbody tr")).toHaveCount(3);
+    await expect(other).toContainText("Paused");
+    await expect(other).toContainText("Removed");
+    await expect(other).toContainText("Unknown");
+    await expect(table).not.toContainText("sale");
+    await page.getByLabel("Search", { exact: true }).fill("Winter sale");
+    await expect(table).toContainText("No active campaigns match");
+    await expect(other.locator("tbody tr")).toHaveCount(1);
+    await expect(other).toContainText("Winter sale");
+    await page.getByLabel("Search", { exact: true }).fill("");
     await expect(table.locator("tbody tr")).toHaveCount(2);
     await expect(table).toContainText("tracker@example.test");
     await page
@@ -122,7 +137,7 @@ test("tracker uses saved data with search, filters, oldest dates first and deskt
       "https://docs.google.com/spreadsheets/d/sample-source/edit?gid=0#gid=0";
     const sheetCsv =
       "Campaign Name,Last Added Date\nShared campaign,2026-09-04\nSample old campaign,2026-10-01\n";
-    await sql`INSERT INTO ad_group_tracker_campaigns(customer_id,campaign_id,campaign_name) VALUES('1010000002','30','Sample old campaign')`;
+    await sql`INSERT INTO ad_group_tracker_campaigns(customer_id,campaign_id,campaign_status,campaign_name) VALUES('1010000002','30','ENABLED','Sample old campaign')`;
     const imported = await page.request.post(
       "/api/ad-group-tracker/import-sheet",
       {
@@ -138,7 +153,7 @@ test("tracker uses saved data with search, filters, oldest dates first and deskt
     await expect(table).toContainText("1 Oct 2026");
     await expect(table).toContainText("Sheet-reported · Not API verified");
     await expect(table).toContainText("11 Dec 2026");
-    await sql`INSERT INTO ad_group_tracker_campaigns(customer_id,campaign_id,campaign_name,status_added_at,status_ad_group_name,status_evidence_id,status_backfilled_at) VALUES('1010000002','40','Status sample','2026-10-10T23:00:00Z','Status launch','fixture-status',now())`;
+    await sql`INSERT INTO ad_group_tracker_campaigns(customer_id,campaign_id,campaign_status,campaign_name,status_added_at,status_ad_group_name,status_evidence_id,status_backfilled_at) VALUES('1010000002','40','ENABLED','Status sample','2026-10-10T23:00:00Z','Status launch','fixture-status',now())`;
     await page.reload();
     const statusRow = table
       .locator("tbody tr")
@@ -295,11 +310,14 @@ test("tracker uses saved data with search, filters, oldest dates first and deskt
         fullPage: true,
         animations: "disabled",
       });
-      await page.locator(".tracker-table-wrap").evaluate((el) => {
-        el.scrollLeft = (
-          el.querySelector("th:nth-child(4)") as HTMLElement
-        ).offsetLeft;
-      });
+      await page
+        .locator(".tracker-table-wrap")
+        .first()
+        .evaluate((el) => {
+          el.scrollLeft = (
+            el.querySelector("th:nth-child(4)") as HTMLElement
+          ).offsetLeft;
+        });
       await page.screenshot({
         path: "output/ad-group-tracker/mobile-dates.png",
         fullPage: true,

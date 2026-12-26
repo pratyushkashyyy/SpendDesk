@@ -33,6 +33,15 @@ await sql.unsafe(
     "utf8",
   ),
 );
+await sql.unsafe(
+  await readFile(
+    new URL(
+      "../../db/migrations/019_google_ads_manual_reserve.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
 await sql`TRUNCATE google_ads_operations,google_ads_quota_state`;
 await sql`UPDATE google_ads_quota_policy SET daily_limit=2880,spacing_ms=1000`;
 
@@ -78,7 +87,7 @@ test(
         "warning starts at exactly 70%",
       );
       assert.equal((await googleQuotaStatus(scope)).backgroundPaused, false);
-      await sql`INSERT INTO google_ads_operations(scope,operations,background) SELECT ${scope},1,true FROM generate_series(1,287)`;
+      await sql`INSERT INTO google_ads_operations(scope,operations,background) SELECT ${scope},1,true FROM generate_series(1,575)`;
       const concurrent = await Promise.all(
         Array.from({ length: 8 }, () =>
           reserveGoogleRequest({ scope, background: true }),
@@ -87,21 +96,21 @@ test(
       assert.equal(
         concurrent.filter((r) => r.reason === "allowed").length,
         1,
-        "concurrent callers cannot overshoot the 80% threshold",
+        "concurrent callers cannot overshoot the 90% threshold",
       );
       assert.equal(
         concurrent.filter((r) => r.reason === "background").length,
         7,
       );
       let status = await googleQuotaStatus(scope);
-      assert.equal(status.used, 2304);
+      assert.equal(status.used, 2592);
       assert.equal(status.backgroundPaused, true);
       assert.equal(
         (await reserveGoogleRequest({ scope, background: false })).reason,
         "allowed",
-        "manual work retains the final 20%",
+        "manual work retains the final 10%",
       );
-      await sql`INSERT INTO google_ads_operations(scope,operations,background) SELECT ${scope},1,false FROM generate_series(1,574)`;
+      await sql`INSERT INTO google_ads_operations(scope,operations,background) SELECT ${scope},1,false FROM generate_series(1,286)`;
       const pageRequest = { body: JSON.stringify({ pageToken: "fixture" }) };
       await requestGoogleAds(
         "https://fixture",
@@ -179,7 +188,7 @@ test(
       // removing a provider-imposed cooldown/exhaustion window.
       const upgradingScope = "basic-upgrade";
       await sql`INSERT INTO google_ads_quota_state(scope) VALUES(${upgradingScope})`;
-      await sql`INSERT INTO google_ads_operations(scope,operations,background) SELECT ${upgradingScope},1,true FROM generate_series(1,2304)`;
+      await sql`INSERT INTO google_ads_operations(scope,operations,background) SELECT ${upgradingScope},1,true FROM generate_series(1,2592)`;
       assert.equal(
         (await googleQuotaStatus(upgradingScope)).backgroundPaused,
         true,
@@ -199,7 +208,7 @@ test(
       await migrate("15000");
       let upgraded = await googleQuotaStatus(upgradingScope);
       assert.equal(upgraded.limit, 15000);
-      assert.equal(upgraded.used, 2304);
+      assert.equal(upgraded.used, 2592);
       assert.equal(upgraded.backgroundPaused, false);
       assert.deepEqual(
         (
@@ -220,12 +229,26 @@ test(
         { env: process.env },
       );
       assert.equal(JSON.parse(shared.stdout).reason, "allowed");
-      await sql`INSERT INTO google_ads_operations(scope,operations,background) SELECT ${upgradingScope},1,true FROM generate_series(1,8195)`;
+      await sql`INSERT INTO google_ads_operations(scope,operations,background) SELECT ${upgradingScope},1,true FROM generate_series(1,7907)`;
       upgraded = await googleQuotaStatus(upgradingScope);
       assert.equal(upgraded.used, 10500);
       assert.equal(upgraded.warning, true);
       assert.equal(upgraded.backgroundPaused, false);
-      await sql`INSERT INTO google_ads_operations(scope,operations,background) SELECT ${upgradingScope},1,true FROM generate_series(1,1500)`;
+      await sql`INSERT INTO google_ads_operations(scope,operations,background) SELECT ${upgradingScope},1,true FROM generate_series(1,2999)`;
+      assert.equal(
+        (await googleQuotaStatus(upgradingScope)).backgroundPaused,
+        false,
+      );
+      assert.equal(
+        (
+          await reserveGoogleRequest({
+            scope: upgradingScope,
+            background: true,
+          })
+        ).reason,
+        "allowed",
+      );
+      assert.equal((await googleQuotaStatus(upgradingScope)).used, 13500);
       assert.equal(
         (await googleQuotaStatus(upgradingScope)).backgroundPaused,
         true,
@@ -252,7 +275,7 @@ test(
       assert.equal((await googleQuotaStatus(upgradingScope)).limit, 15000);
       await assert.rejects(migrate("0"));
       assert.equal((await googleQuotaStatus(upgradingScope)).limit, 15000);
-      assert.equal((await googleQuotaStatus(upgradingScope)).used, 12001);
+      assert.equal((await googleQuotaStatus(upgradingScope)).used, 13501);
     } finally {
       await sql`TRUNCATE google_ads_operations,google_ads_quota_state`;
       await sql.end();

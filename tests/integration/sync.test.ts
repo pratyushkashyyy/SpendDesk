@@ -83,6 +83,8 @@ for (const name of [
   "015_tracker_status_backfill",
   "016_tracker_redis_cache",
   "017_app_read_cache",
+  "018_tracker_campaign_status",
+  "019_google_ads_manual_reserve",
 ])
   await sql.unsafe(
     await readFile(
@@ -821,6 +823,7 @@ test(
           },
         );
         const result = JSON.parse(stdout.trim().split("\n").at(-1)!);
+        assert.equal(Object.hasOwn(result, "tracker"), mode === "--last30");
         assert.ok(result.errors > 0);
         const workerStatus = JSON.parse((await getSetting("sync_status"))!);
         assert.equal(workerStatus.running, false);
@@ -849,7 +852,7 @@ test(
       failAds = false;
       await sql`TRUNCATE google_ads_operations`;
       const scope = googleQuotaScope("qa-client");
-      await sql`INSERT INTO google_ads_operations(scope,operations,background) SELECT ${scope},1,true FROM generate_series(1,2304)`;
+      await sql`INSERT INTO google_ads_operations(scope,operations,background) SELECT ${scope},1,true FROM generate_series(1,2592)`;
       const beforePause = adsCalls;
       const paused = await syncReports(
         undefined,

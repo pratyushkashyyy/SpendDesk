@@ -36,6 +36,7 @@ for (const name of [
   "015_tracker_status_backfill",
   "016_tracker_redis_cache",
   "017_app_read_cache",
+  "018_tracker_campaign_status",
 ])
   await sql.unsafe(readFileSync(`db/migrations/${name}.sql`, "utf8"));
 await sql`TRUNCATE ad_group_tracker_sheet_imports,stores,google_connections CASCADE`;
@@ -53,6 +54,7 @@ test("worker persists creations by account + campaign, ignores edits, retains ve
       at = "2026-12-20T20:00:00Z",
       fail = false,
       capped = false;
+    let status = "ENABLED";
     let calls = 0;
     let pauseReason: "background" | "exhausted" | null = null;
     let historyFailure = false;
@@ -92,11 +94,19 @@ test("worker persists creations by account + campaign, ignores edits, retains ve
               },
             },
           ];
-        if (query.includes("FROM campaign"))
+        if (query.includes("FROM campaign")) {
+          assert.match(query.split("FROM")[0], /campaign\.status/);
           return [
-            { campaign: { id: "10", name: "Duplicate campaign" } },
-            { campaign: { id: "20", name: "No history" } },
+            {
+              campaign: {
+                id: "10",
+                name: "Duplicate campaign",
+                status: cid === "123" ? status : "ENABLED",
+              },
+            },
+            { campaign: { id: "20", name: "No history", status: "REMOVED" } },
           ];
+        }
         const e = {
           changeEvent: {
             resourceName: `customers/${cid}/changeEvents/${BigInt(Date.parse(at)) * BigInt(1000)}~0~0`,
@@ -125,10 +135,28 @@ test("worker persists creations by account + campaign, ignores edits, retains ve
         .createdAt,
       null,
     );
+    assert.equal(row().campaignStatus, "ENABLED");
+    const scheduled = await sql`SELECT next_sync_at > now() AND
+      next_sync_at <= now() + INTERVAL '24 hours' AND
+      (next_sync_at AT TIME ZONE 'Asia/Kolkata')::time = TIME '09:00' AS on_schedule
+      FROM ad_group_tracker_accounts`;
+    assert.ok(scheduled.every((a) => a.on_schedule));
+    assert.equal((await refreshAdGroupTracker(deps)).updated, 0);
     const first = row().createdAt;
+    status = "PAUSED";
     await run();
     saved = await savedAdGroupTracker();
     assert.equal(row().createdAt, first);
+    assert.equal(row().campaignStatus, "PAUSED");
+    assert.equal(
+      saved.rows.find((r) => r.customerId === "456" && r.campaignId === "10")
+        ?.campaignStatus,
+      "ENABLED",
+    );
+    assert.equal(
+      saved.rows.find((r) => r.campaignId === "20")?.campaignStatus,
+      "REMOVED",
+    );
     operation = "UPDATE";
     at = "2026-12-21T20:00:00Z";
     await run();

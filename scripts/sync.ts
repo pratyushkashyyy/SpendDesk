@@ -14,8 +14,8 @@ try {
   const elapsed = previous?.finishedAt
     ? Date.now() - Date.parse(previous.finishedAt)
     : Infinity;
-  // Small tracker refreshes run before large report jobs consume background capacity.
-  const tracker = await refreshAdGroupTracker();
+  // Only the daily Railway job refreshes the tracker, before the larger report.
+  const tracker = daily ? await refreshAdGroupTracker() : undefined;
   let ran = true;
   let summary: Record<string, unknown> = {};
   if (daily) {
